@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.5.3/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "files": {
     "includes": [
       "**",
@@ -7,6 +7,8 @@
       "!**/dist",
       "!**/coverage",
       "!docs/.vitepress/cache",
+      "!docs/public/try/harness-score-web.js",
+      "!docs/public/schemas",
       "!package-lock.json",
       "!.claude",
       "!.harness-eval"
@@ -21,6 +23,16 @@
   "javascript": {
     "formatter": {
       "quoteStyle": "single"
+    }
+  },
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
+  },
+  "yaml": {
+    "formatter": {
+      "enabled": false
     }
   },
   "linter": {

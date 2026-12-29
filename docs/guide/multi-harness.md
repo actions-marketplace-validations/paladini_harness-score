@@ -1,6 +1,10 @@
 # Multi-Harness Support
 
-Starting from **v0.4.0**, Harness Score measures the maturity of your AI coding harness across **any tool** — not just Cursor. Whether you're using Cursor, Claude Code, Windsurf, Cline, Continue, Codex, or any other AI-first IDE or editor, the same 108-point scoring model applies.
+Starting from **v0.4.0**, Harness Score measures the maturity of your AI coding harness across tools, not just Cursor. It reads the native config of **15 tools**: Claude Code, Cursor / Grok Build, GitHub Copilot, Codex, Devin Local (including legacy Windsurf files), Cline, Continue, OpenCode, Antigravity, Gemini CLI, JetBrains Junie, Kilo Code, Kiro, Zed, and Command Code. Any other tool that reads shared files like `AGENTS.md` benefits from the tool-agnostic checks. The same 108-point scoring model applies to all of them, but coverage differs per tool: the [support matrix](#supported-tools) below shows exactly what each one gets.
+
+::: info Tool names as of 2026-12-16
+Cursor was renamed **Grok Build** on 2026-11-30, and its desktop app still reads `.cursor/`. Windsurf became **Devin Desktop** on 2026-06-02 (legacy Cascade ran until 2026-07-01), so `.windsurf/` files are listed as legacy, next to Devin Local.
+:::
 
 ## Why multi-harness support matters
 
@@ -12,31 +16,88 @@ Harness Score makes this explicit: you measure once, any tool benefits. You don'
 
 The scanner uses **OR semantics** for tool-specific artifacts. Each check asks "does *any* recognized tool provide this?" — not "does Cursor provide this?". For example:
 
-- `.cursor/rules/*.mdc` **or** `.windsurf/rules/*.md` **or** `.clinerules/*.md` **or** a nested `CLAUDE.md` → counts toward **rules**
-- `.cursor/hooks.json` **or** a `.claude/settings.json` with a `hooks` section → counts toward **hooks**
-- `.cursor/skills/<name>/SKILL.md` **or** `.claude/skills/<name>/SKILL.md` → counts toward **skills**
-- `.cursor/agents/*.md` **or** `.claude/agents/*.md` **or** `.opencode/agents/*.md` → counts toward **subagents**
-- A root `AGENTS.md` **or** `CLAUDE.md` **or** `GEMINI.md` → counts toward **context guides**
+- `.cursor/rules/*.mdc`, `.junie/rules/*.md`, `.kilo/rules/*.md`, `.kiro/steering/*.md`, `.grok/rules/*.md`, `.cline/rules/*.md`, `.devin/rules/*.md`, `.github/instructions/*.instructions.md`, or a nested `AGENTS.md` / `CLAUDE.md` → counts toward **rules**
+- `.cursor/hooks.json`, `.gemini/settings.json` (`hooks`), `.kiro/hooks/*.json`, `.github/hooks/*.json`, `.codex/hooks.json`, `.agents/hooks.json` (Antigravity), `.claude/settings.json`, `.commandcode/settings.json`, Cline `hooks/` scripts, or Devin hook files → counts toward **hooks**
+- `.cursor/skills/<name>/SKILL.md`, `.gemini/skills/<name>/SKILL.md`, `.junie/skills/<name>/SKILL.md`, `.kilo/skills/<name>/SKILL.md`, `.kiro/skills/<name>/SKILL.md`, `.commandcode/skills/**/SKILL.md`, `.cline/skills/<name>/SKILL.md`, `.github/skills/<name>/SKILL.md`, or shared `.agents/skills/<name>/SKILL.md` → counts toward **skills**
+- `.cursor/agents/*.md`, `.claude/agents/*.md`, `.commandcode/agents/*.md`, `.gemini/agents/*.md`, `.junie/agents/*.md`, `.kilo/agents/*.md`, `.kiro/agents/*.md`, `.opencode/agents/*.md`, `.devin/agents/*.md`, or `.codex/agents/*.toml` → counts toward **subagents**
+- A root `AGENTS.md`, `AGENT.md`, `AGENTS.local.md`, `CLAUDE.md`, or `GEMINI.md`, or `.claude/CLAUDE.md` / `.claude/AGENTS.md` / `.commandcode/AGENTS.md`, or Junie's legacy `.junie/guidelines.md` → counts toward **context guides**
 
-You don't need to configure all of them — one is enough. And since v0.5.0, adding a second tool can never *lower* your score: when several hooks configs exist, the one with the most registered events wins.
+You don't need to configure all of them — one is enough. And since v0.5.0, adding a second tool can never *lower* your score: when several hooks configs exist, the closest one that covers both a gate and a feedback hook wins (a gate alone beats feedback alone), then the one whose hook scripts all exist, then the one with the most registered events.
 
 ## Supported tools
 
 Harness Score recognizes these artifacts (the exact patterns live in the scanner's
 harness registry — [`registry.ts`](https://github.com/paladini/harness-score/blob/main/packages/cli/src/harness/registry.ts)):
 
-| Tool | Rules | Skills | Commands / workflows | Subagents | Hooks | MCP |
-|---|---|---|---|---|---|---|
-| **Cursor** | `.cursor/rules/*.mdc` | `.cursor/skills/*/SKILL.md` | `.cursor/commands/*.md` | `.cursor/agents/*.md` | `.cursor/hooks.json` | `.cursor/mcp.json` |
-| **Claude Code** | nested `CLAUDE.md` files | `.claude/skills/*/SKILL.md` | `.claude/commands/*.md` | `.claude/agents/*.md` | `.claude/settings.json` (`hooks` key) | `.mcp.json` |
-| **Windsurf** | `.windsurf/rules/*.md` | — | `.windsurf/workflows/*.md` | — | — | — |
-| **Cline** | `.clinerules/*.md` | — | — | — | — | — |
-| **Continue** | `.continue/rules/*.md` | — | `.continue/prompts/*` | — | — | — |
-| **GitHub Copilot** | `.github/instructions/*.instructions.md` | — | — | — | — | — |
-| **Codex** | nested `AGENTS.md` files | `.agents/skills/*/SKILL.md` | — | — | — | — |
-| **Gemini / Antigravity** | `.agents/rules/`, `.agent/rules/`, `.gemini/rules/`, nested `GEMINI.md` | `.agents/skills/*/SKILL.md` | `.agents/workflows/`, `.agent/workflows/` | — | — | `.agents/mcp_config.json`, `.agent/mcp_config.json` |
-| **OpenCode** | — | — | — | `.opencode/agents/*.md` | — | — |
-| **Zed** | — | — | `.zed/commands/*.md` | — | — | — |
+<!-- tool-matrix:start — generated by `npm run docs:matrix` from registry.ts; do not edit -->
+| Tool | Rules | Skills | Commands / workflows | Subagents | Hooks | MCP | Vendor docs (checked) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Cursor / Grok Build** | `.cursor/rules/**/*.mdc` | `.cursor/skills/*/SKILL.md` | `.cursor/commands/*.md` | `.cursor/agents/*.md` | `.cursor/hooks.json` | `.cursor/mcp.json` | [1](https://cursor.com/docs/rules) [2](https://cursor.com/docs/skills) [3](https://cursor.com/docs/customize-cursor) [4](https://cursor.com/docs/subagents) [5](https://cursor.com/docs/agent/hooks) [6](https://cursor.com/docs/cli/mcp) · 2026-12-16 |
+| **Windsurf / Cascade (legacy, now Devin Desktop)** | `.windsurf/rules/*.md`, `.windsurfrules`, `.windsurf/global_rules.md` | — | `.windsurf/workflows/*.md` | — | `.windsurf/hooks.json` (detected, not scored) | — | [1](https://docs.windsurf.com/windsurf/cascade/memories) [2](https://docs.windsurf.com/windsurf/cascade/workflows) · 2026-12-16 |
+| **Cline** | `.clinerules/*.md`, `.clinerules` (legacy), `.cline/rules/*.md` | `.cline/skills/**/SKILL.md`, `.clinerules/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md` (shared), `.agents/skills/**/SKILL.md` (shared) | `.cline/workflows/*.md`, `.clinerules/workflows/*.md` (legacy) | — | `.cline/hooks/<Event>`, `.clinerules/hooks/<Event>` (legacy) | — | [1](https://docs.cline.bot/customization/cline-rules) [2](https://docs.cline.bot/customization/overview) · 2026-12-16 |
+| **Continue** | `.continue/rules/*.md` | — | `.continue/prompts/*` | — | — | `.continue/mcpServers/**/*.{json,yaml,yml}` | [1](https://docs.continue.dev/customize/rules) [2](https://docs.continue.dev/reference) · 2026-12-16 |
+| **GitHub Copilot** | `.github/instructions/*.instructions.md`, `.github/copilot-instructions.md` | `.github/skills/**/SKILL.md`, `.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md` (shared) | `.github/prompts/*.prompt.md` | `.github/agents/*.md` (detected, not scored) | `.github/hooks/*.json` | `.vscode/mcp.json` | [1](https://docs.github.com/en/copilot/reference/customization-cheat-sheet) · 2026-12-16 |
+| **Claude Code** | `.claude/rules/**/*.md`, `CLAUDE.md` (nested) | `.claude/skills/*/SKILL.md` | `.claude/commands/*.md` | `.claude/agents/*.md` | `.claude/settings.json` (`hooks`) | `.mcp.json` | [1](https://code.claude.com/docs/en/claude-directory) [2](https://code.claude.com/docs/en/settings) · 2026-12-16 |
+| **Devin Local** | `.devin/rules/*.md`, `.devin/global_rules.md`, `AGENT.md`, `AGENTS.md`, `AGENTS.local.md` (nested) | `.devin/skills/**/SKILL.md`, `.windsurf/skills/**/SKILL.md` (legacy), `.agents/skills/**/SKILL.md` (shared) | `.devin/workflows/*.md` | `.devin/agents/*.md`, `.devin/agents/*/AGENT.md` | `.devin/hooks.v1.json`, `.devin/config.json` (legacy) | `.devin/mcp_config.json` | [1](https://docs.devin.ai/desktop/devin-local/customizations) · 2026-12-16 |
+| **Codex** | `AGENTS.md` (nested), `.codex/rules/*.rules` (detected, not scored) | `.agents/skills/*/SKILL.md` | — | `.codex/agents/*.toml` | `.codex/hooks.json`, `.codex/config.toml` (`[[hooks.*]]`) | `.codex/config.toml` (`[mcp_servers.*]`) | [1](https://agents.md) [2](https://learn.chatgpt.com/docs/build-skills) [3](https://learn.chatgpt.com/docs/agent-configuration/subagents) [4](https://learn.chatgpt.com/docs/hooks) [5](https://learn.chatgpt.com/docs/config-file/config-advanced) · 2026-12-16 |
+| **OpenCode** | `AGENTS.md` (shared) | `.opencode/skills/*.md`, `.opencode/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.opencode/commands/**/*.md` | `.opencode/agents/**/*.md` | `.opencode/plugins/*.{ts,js}` (detected, not scored) | `opencode.json`, `opencode.jsonc` | [1](https://opencode.ai/docs/commands) [2](https://opencode.ai/docs/agents/) [3](https://opencode.ai/docs/mcp-servers) · 2026-12-16 |
+| **Antigravity** | `.agents/rules/*`, `.agent/rules/*` (legacy), `.gemini/rules/*` (undocumented, still read) | `.agents/skills/*/SKILL.md` | `.agents/workflows/*`, `.agent/workflows/*` (legacy) | — | `.agents/hooks.json` | `.agents/mcp_config.json`, `.agent/mcp_config.json` (legacy) | [1](https://antigravity.google/docs/rules) [2](https://antigravity.google/docs/hooks) [3](https://antigravity.google/docs/mcp) · 2026-12-16 |
+| **Gemini CLI** | `GEMINI.md` (nested) | `.gemini/skills/*/SKILL.md` | `.gemini/commands/**/*.toml` | `.gemini/agents/*.md` | `.gemini/settings.json` (`hooks`) | `.gemini/settings.json` (`mcpServers`) | [1](https://geminicli.com/docs/cli/gemini-md) [2](https://geminicli.com/docs/cli/skills/) [3](https://geminicli.com/docs/cli/custom-commands/) [4](https://geminicli.com/docs/core/subagents) [5](https://geminicli.com/docs/hooks/reference) [6](https://geminicli.com/docs/tools/mcp-server) · 2026-12-16 |
+| **Zed** | `.rules` (legacy), `AGENTS.md` (shared) | `.agents/skills/**/SKILL.md` (shared) | `.zed/commands/*.md` (undocumented, still read) | — | — | — | [1](https://zed.dev/docs/ai/instructions) · 2026-12-16 |
+| **Kiro** | `.kiro/steering/*.md` | `.kiro/skills/*/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.kiro/workflows/*.{json,yaml}` | `.kiro/agents/**/*.{md,json}` | `.kiro/hooks/*.json` | `.kiro/settings/mcp.json` | [1](https://kiro.dev/docs/steering/) [2](https://kiro.dev/docs/skills/) [3](https://kiro.dev/docs/workflows/) [4](https://kiro.dev/docs/custom-agents/) [5](https://kiro.dev/docs/hooks/) [6](https://kiro.dev/docs/configuration/) · 2026-12-16 |
+| **Grok Build (.grok/)** | `.grok/rules/*.md` | `.grok/skills/*/SKILL.md` | — | — | `.grok/hooks/*` (detected, not scored) | `.grok/config.toml` (`[mcp_servers]`) | [1](https://docs.grok.com/build/features/project-rules) [2](https://docs.grok.com/build/features/skills-plugins-marketplaces) [3](https://docs.grok.com/build/settings/reference) · 2026-12-16 |
+| **JetBrains Junie** | `.junie/rules/*.md`, `.junie/guidelines/**/*.md` (legacy), `.junie/AGENTS.md`, `.junie/guidelines.md` (legacy), `AGENTS.md` (shared) | `.junie/skills/*/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.junie/commands/*.md` | `.junie/agents/*.md` | — | `.junie/mcp/mcp.json` | [1](https://junie.jetbrains.com/docs/guidelines-and-memory.html) [2](https://junie.jetbrains.com/docs/agent-skills.html) [3](https://junie.jetbrains.com/docs/custom-slash-commands.html) [4](https://junie.jetbrains.com/docs/junie-cli-subagents.html) [5](https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html) · 2026-12-16 |
+| **Kilo Code** | `.kilo/rules/*.md`, `.kilocode/rules/*.md` (legacy), `AGENTS.md` (shared) | `.kilo/skills/*/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.kilo/commands/*.md`, `.kilocode/workflows/*.md` (legacy) | `.kilo/agents/*.md` | `.kilo/plugin/*.{ts,js}` (detected, not scored) | `kilo.json[c]`, `.kilo/kilo.json[c]` (`mcp`) | [1](https://kilo.ai/docs/customize/custom-rules) [2](https://kilo.ai/docs/customize/skills) [3](https://kilo.ai/docs/customize/workflows) [4](https://kilo.ai/docs/customize/custom-subagents) [5](https://kilo.ai/docs/automate/mcp/using-in-kilo-code) · 2026-12-16 |
+| **Command Code** | `.commandcode/AGENTS.md` (nested) | `.commandcode/skills/**/SKILL.md` | `.commandcode/commands/**/*.md` | `.commandcode/agents/*.md` | `.commandcode/settings.json` (`hooks`) | — | [1](https://commandcode.ai/docs) · 2026-12-16 |
+<!-- tool-matrix:end -->
+
+Kiro paths follow the [configuration reference](https://kiro.dev/docs/configuration/) and [hooks guide](https://kiro.dev/docs/hooks/); `.kiro/specs/` and `.kiro/settings/sandbox.json` identify Kiro but are not scored. Grok Build paths follow its [settings reference](https://docs.grok.com/build/settings/reference.md) and [project rules](https://docs.grok.com/build/features/project-rules.md); `.grok/hooks/`, `.grok/plugins/` and `.grok/sandbox.toml` identify Grok Build but are not scored, because the hooks format is not documented yet.
+
+Command Code also reads the project-level `.mcp.json`, which it shares with Claude Code and which does not identify Command Code on its own, so the scanner leaves it under the existing MCP handling.
+
+In this table, **—** means the scanner reads nothing of that kind for the tool.
+**Not scanned yet** marks paths the vendor documents but the scanner does not read
+yet; the linked issue tracks each one. **Undocumented, still read** marks paths that
+current vendor docs no longer list; the scanner keeps reading them so existing
+repositories do not lose points.
+**Nested** means the file counts in subfolders too, **shared** means the path is
+read by several tools and scored once, **legacy** marks an older location the tool
+still reads, and **detected, not scored** files identify the tool but earn no points.
+
+The supported paths reflect current vendor documentation as of December 2026.
+See the official references for [Copilot customizations and hooks](https://docs.github.com/en/copilot/reference/customization-cheat-sheet),
+[OpenCode commands and skills](https://opencode.ai/docs/commands),
+[Cline rules and skills](https://docs.cline.bot/customization/cline-rules)
+(plus its [customization overview](https://docs.cline.bot/customization/overview)),
+[Antigravity rules](https://antigravity.google/docs/rules) and [hooks](https://antigravity.google/docs/hooks),
+[Zed instructions and skills](https://zed.dev/docs/ai/instructions), and
+[Devin Local customizations](https://docs.devin.ai/desktop/devin-local/customizations).
+Command Code project paths and hook semantics follow its official
+[memory](https://commandcode.ai/docs/memory), [skills](https://commandcode.ai/docs/skills),
+[commands](https://commandcode.ai/docs/reference/slash-commands),
+[agents](https://commandcode.ai/docs/agents), and [hooks](https://commandcode.ai/docs/hooks) guides.
+Codex hook files and inline TOML are described in the official
+[hooks guide](https://learn.chatgpt.com/docs/hooks) and
+[configuration reference](https://learn.chatgpt.com/docs/config-file/config-advanced).
+Codex [custom agents](https://learn.chatgpt.com/docs/agent-configuration/subagents) and
+[rules](https://learn.chatgpt.com/docs/agent-configuration/rules) are documented separately.
+Shared Agent Skills locations are attributed to each documented consumer for
+detection, while the artifact is collected and scored once. Copilot's custom
+agent definitions identify Copilot but do not count as subagents because their
+delegation semantics differ.
+
+When a newly recognized file matches one of the scored categories above, the
+existing check collects it as evidence and can award its existing points. For
+example, a recognized Copilot instruction file can satisfy the rules check, and
+a recognized OpenCode skill can contribute to the skills checks. This can raise
+a repository's score; the check IDs, point values, dimensions, and level
+thresholds remain the same. User-level files contribute only to the effective
+score when that scope is enabled.
+
+Windsurf's Cascade-specific rules/workflows remain recognized for existing
+repositories. Devin Local is the current Devin Desktop agent and has a distinct
+configuration layout; legacy Cascade workflows are not treated as Devin Local
+workflows.
 
 ### Devbox environment compatibility
 
@@ -57,11 +118,11 @@ Keep project configuration in `devbox.json`, `devbox.lock`, and `devbox.d/` at t
 project root. Those paths remain scan-visible. Files placed under `.devbox/` are
 intentionally not scored as harness artifacts.
 
-Root context files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) count for every tool.
+Root context files (`AGENTS.md`, `AGENT.md`, `AGENTS.local.md`, `CLAUDE.md`, `GEMINI.md`) count as shared context guides.
 And the most important artifacts are **tool-agnostic** anyway: tests, CI pipelines, linters, type checkers, `.gitignore`, lockfiles, and `SECURITY.md` score the same no matter which tool you use.
 
 ::: tip A tool's column being sparse is not a penalty
-Windsurf has no hooks system for the scanner to recognize — but hooks are only one dimension of six. A Windsurf-only repository with strong rules, sensors, and CI still climbs to L3. L4 requires gate hooks, which today means a `.cursor/hooks.json` or a Claude Code `settings.json` alongside your primary tool.
+Hooks are only one dimension of six. A repository whose tools have no hook format the scanner reads (today Continue, OpenCode, Zed, JetBrains Junie, Kilo Code, Windsurf's legacy `.windsurf/hooks.json`, and Grok Build's `.grok/` folder) still climbs to L3 with strong rules, sensors, and CI. L4 requires gate hooks, which today can come from Cursor, Claude Code, Copilot, Codex, Devin, Antigravity, Cline, Gemini CLI, or Kiro configurations.
 :::
 
 ## Building your harness once
@@ -99,18 +160,20 @@ full list.
 
 | Tool | User-scope paths (examples) | Notes |
 |---|---|---|
-| **Cursor** | `~/.cursor/{skills,commands,agents,rules}`, `~/.cursor/mcp.json` | IDE-only User Rules still invisible |
-| **Claude Code** | `~/.claude/{skills,commands,agents}`, `~/.claude/settings.json`, `~/.mcp.json` | |
-| **Windsurf** | `~/.codeium/windsurf/memories/global_rules.md` → `.windsurf/rules/…`, `~/.windsurf/{rules,workflows}/`, MCP alias | Global rules live under Codeium, not `.windsurf/` |
-| **Cline** | `~/Documents/Cline/Rules/*.md` → `.clinerules/…` | Fallback: `~/Cline/Rules` |
-| **Continue** | `~/.continue/{rules,prompts}/` | Inline rules in `config.yaml` not parsed (v1) |
-| **Codex / Antigravity** | `~/.agents/{skills,rules,workflows}/`, `~/.agent/…`, `~/.gemini/rules/`, `~/.codex/skills`, `~/.agents/AGENTS.md` | |
-| **OpenCode** | `$XDG_CONFIG_HOME/opencode/agents/` | |
-| **Zed** | `~/.zed/commands/` | |
-| **GitHub Copilot** | — | Repo-only: `.github/instructions/` |
-
-**GitHub Copilot** has no documented on-disk global instructions path — keep
-team instructions in the repository for maturity and effective parity.
+| **Cursor / Grok Build** | `~/.cursor/{skills,commands,agents,rules}`, `~/.cursor/mcp.json` | IDE-only User Rules still invisible |
+| **Claude Code** | `~/.claude/{skills,commands,agents}`, `~/.claude/settings.json`, `~/.mcp.json`, user-scoped plugins from `~/.claude/plugins/installed_plugins.json` | User plugins count toward effective score only |
+| **Windsurf / Cascade** | `~/.codeium/windsurf/memories/global_rules.md` → `.windsurf/rules/…`, `~/.windsurf/{rules,workflows}/`, `~/.codeium/windsurf/global_workflows/` | Cascade legacy locations; no undocumented MCP alias |
+| **Cline** | `~/Documents/Cline/Rules/*.md`, `~/.cline/rules/`, `~/.cline/skills/`, `~/.cline/hooks/`, `~/Documents/Cline/Hooks/` | Fallback rules: `~/Cline/Rules` |
+| **Continue** | `~/.continue/{rules,prompts,mcpServers}/` | Inline rules in `config.yaml` not parsed (v1) |
+| **Codex / Antigravity** | `~/.agents/{skills,rules,workflows}/`, `~/.agent/…`, `~/.gemini/rules/`, `~/.gemini/config/hooks.json`, `~/.codex/{skills,hooks.json,config.toml}`, `~/.agents/AGENTS.md` | |
+| **OpenCode** | `$XDG_CONFIG_HOME/opencode/{agents,commands,skills,plugins}/`, `opencode.json[c]` | |
+| **Zed** | `~/.agents/skills/`, `~/.config/zed/AGENTS.md` or `%APPDATA%\Zed\AGENTS.md`, `~/.zed/commands/` | Personal instructions are mapped to the shared context guide |
+| **Gemini CLI** | `~/.gemini/{skills,commands,agents}/`, `~/.gemini/settings.json`, `~/.gemini/GEMINI.md` | Hooks and `mcpServers` in user settings count toward effective score |
+| **Kiro** | `~/.kiro/{steering,skills,agents,workflows}/`, `~/.kiro/settings/mcp.json` | Global steering, skills, agents, workflows |
+| **JetBrains Junie** | `~/.junie/{skills,commands,agents}/`, `~/.junie/mcp/mcp.json`, `~/.junie/AGENTS.md` → `AGENTS.md` | Hooks live in `~/.junie/config.json` and are not read |
+| **Kilo Code** | `~/.kilo/skills/`, `$XDG_CONFIG_HOME/kilo/{commands,agents}/`, `$XDG_CONFIG_HOME/kilo/kilo.json[c]` | Plugins are code and only identify the tool |
+| **GitHub Copilot** | `~/.copilot/{skills,agents,hooks}/` | Personal hooks are recognized; global instructions remain UI/config-managed |
+| **Devin Local** | `$XDG_CONFIG_HOME/devin/{rules,skills,agents,workflows,AGENTS.md,hooks.v1.json,mcp_config.json}` | User files map to equivalent project paths for effective score |
 
 See the full scope table in [Metrics & Codes](./metrics-and-codes#scopes).
 
@@ -195,8 +258,8 @@ Claude Code uses a different config file and event names, but the same script:
 
 Harness Score rewards either one in the "Hooks & Guardrails" dimension — gate
 events (`beforeShellExecution`, `PreToolUse`) satisfy the gate-hook checks,
-and the referenced script must actually exist in the repository (committed
-hook scripts are part of what the checks validate). One script, two configs,
+and the referenced script must actually exist in the scanned files. The check
+does not verify whether Git tracks it. One script, two configs,
 both tools protected.
 
 ## Scoring logic
@@ -222,17 +285,11 @@ If you switch primary tools (e.g., Cursor → Claude Code), the harness transfer
 
 ## Limitations and roadmap
 
-**Current (v1.0.0):**
+**Current:**
 
 - Plugin support is staggered: **Cursor** (flagship, full audit-and-fix), **Claude Code** (Phase 0, read-only audit), others TBD (see [PLUGINS-ROADMAP.md](https://github.com/paladini/harness-score/blob/main/PLUGINS-ROADMAP.md)).
 - The CLI is tool-aware and fully multi-harness: the terminal and markdown reports show a `Detected:` line naming every recognized tool, and `--json` output includes the same list as a `detectedHarnesses` array. Plugins catch up over time.
-- Hooks are recognized for Cursor and Claude Code only — other tools' hook systems (as they emerge) need registry entries.
-
-**Planned (post-1.0):**
-
-- Interactive `harness-score init` scaffolding (deterministic templates per tool).
-- SARIF output for enterprise CI/security tooling integration.
-- Ecosystem detector improvements (recognize more tool variants and config locations).
+- Hooks are normalized for Cursor, Claude Code, Copilot, Codex, and Devin. Devin is **detection-only** in the CLI (no plugin yet); the scanner reads supported repository `.devin/` paths and allowlisted Devin Local user paths, not gitignored `.devin/config.local.json`.
 
 ## FAQs
 
@@ -252,12 +309,17 @@ A: Open an issue with the tool's config format, and we'll add support. The most 
 
 A: Yes — `npx harness-score --json` includes a `detectedHarnesses` array. A typical CI flow:
 
+Names reflect recognized artifact paths, not verified active use or a complete tool
+configuration. Shared paths can identify multiple compatible tools; for example,
+`.claude/skills/` identifies Claude Code, Cline, Copilot, and OpenCode. A path such
+as `.claude/agents/` is specific to Claude Code.
+
 ```yaml
 - name: Audit harness maturity
   run: npx harness-score --min-level 3
 
-- name: Fail if no tool is configured
+- name: Fail if no tool-compatible artifact is detected
   run: npx harness-score --json | jq -e '.detectedHarnesses | length > 0'
 ```
 
-This ensures the maturity gate passes *and* at least one tool's harness was recognized (`jq -e` exits non-zero when the expression is `false`).
+This ensures the maturity gate passes *and* at least one compatible artifact path was recognized (`jq -e` exits non-zero when the expression is `false`).

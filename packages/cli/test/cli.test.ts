@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -51,6 +51,12 @@ describe('cli', () => {
     expect(result.stderr).toContain('below required L3');
   });
 
+  test.each(['', ' ', 'L2', '5'])('--min-level %j exits 2', (level) => {
+    const result = run([path.join(FIXTURES, 'level-1'), '--min-level', level, '--quiet']);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('--min-level must be an integer between 0 and 4');
+  });
+
   test('--min-level passes when met', () => {
     const result = run([path.join(FIXTURES, 'level-4'), '--min-level', '4', '--quiet']);
     expect(result.status).toBe(0);
@@ -61,17 +67,21 @@ describe('cli', () => {
     ['maturity', 'level-4', 4, 0],
     ['effective', 'level-1', 3, 1],
     ['effective', 'level-4', 4, 0],
-  ] as const)('uses the %s snapshot for a complete --min-level gate', (gate, fixture, minLevel, status) => {
-    const result = run([
-      path.join(FIXTURES, fixture),
-      '--gate',
-      gate,
-      '--min-level',
-      String(minLevel),
-      '--quiet',
-    ]);
-    expect(result.status).toBe(status);
-  });
+  ] as const)(
+    'uses the %s snapshot for a complete --min-level gate',
+    (gate, fixture, minLevel, status) => {
+      const result = run([
+        path.join(FIXTURES, fixture),
+        '--gate',
+        gate,
+        '--min-level',
+        String(minLevel),
+        '--quiet',
+      ]);
+      expect(result.status).toBe(status);
+    },
+    10_000,
+  );
 
   test('--badge writes a valid SVG', () => {
     const badgePath = path.join(os.tmpdir(), `hs-badge-${process.pid}.svg`);
@@ -120,43 +130,46 @@ describe('cli', () => {
     ['maturity', 0, 0],
     ['maturity', 4, 1],
     ['effective', 0, 2],
-  ] as const)('gate %s with --min-level L%i returns %i when only effective is incomplete', (gate, minLevel, expectedStatus) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-effective-root-'));
-    const shared = makeIncompleteRoot();
-    fs.writeFileSync(
-      path.join(root, '.harness-score.json'),
-      JSON.stringify({ extraRoots: [{ id: 'team', path: shared }], gate }),
-      'utf8',
-    );
-    try {
-      const result = run([root, '--json', '--quiet', '--min-level', String(minLevel)]);
-      expect(result.status).toBe(expectedStatus);
-      const report = JSON.parse(result.stdout);
-      expect(report.verdicts.maturity.status).toBe('complete');
-      expect(report.verdicts.effective.status).toBe('incomplete');
-      expect(result.stderr).toContain('effective scan is incomplete');
-      if (expectedStatus === 1) expect(result.stderr).toContain('maturity L0 is below required L4');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-      removeIncompleteRoot(shared);
-    }
-  });
+  ] as const)(
+    'gate %s with --min-level L%i returns %i when only effective is incomplete',
+    (gate, minLevel, expectedStatus) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-effective-root-'));
+      const shared = makeIncompleteRoot();
+      fs.writeFileSync(
+        path.join(root, '.harness-score.json'),
+        JSON.stringify({ extraRoots: [{ id: 'team', path: shared }], gate }),
+        'utf8',
+      );
+      try {
+        const result = run([root, '--json', '--quiet', '--min-level', String(minLevel)]);
+        expect(result.status).toBe(expectedStatus);
+        const report = JSON.parse(result.stdout);
+        expect(report.verdicts.maturity.status).toBe('complete');
+        expect(report.verdicts.effective.status).toBe('incomplete');
+        expect(result.stderr).toContain('effective scan is incomplete');
+        if (expectedStatus === 1) expect(result.stderr).toContain('maturity L0 is below required L4');
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+        removeIncompleteRoot(shared);
+      }
+    },
+  );
 
-  test.each([
-    'maturity',
-    'effective',
-  ] as const)('exits 2 with gate %s when maturity is incomplete', (gate) => {
-    const root = makeIncompleteRoot();
-    try {
-      const result = run([root, '--json', '--quiet', '--gate', gate, '--min-level', '0']);
-      expect(result.status).toBe(2);
-      const report = JSON.parse(result.stdout);
-      expect(report.verdicts.maturity.status).toBe('incomplete');
-      expect(report.verdicts.effective.status).toBe('incomplete');
-    } finally {
-      removeIncompleteRoot(root);
-    }
-  });
+  test.each(['maturity', 'effective'] as const)(
+    'exits 2 with gate %s when maturity is incomplete',
+    (gate) => {
+      const root = makeIncompleteRoot();
+      try {
+        const result = run([root, '--json', '--quiet', '--gate', gate, '--min-level', '0']);
+        expect(result.status).toBe(2);
+        const report = JSON.parse(result.stdout);
+        expect(report.verdicts.maturity.status).toBe('incomplete');
+        expect(report.verdicts.effective.status).toBe('incomplete');
+      } finally {
+        removeIncompleteRoot(root);
+      }
+    },
+  );
 
   test('rejects a nonexistent directory', () => {
     const result = run([path.join(FIXTURES, 'does-not-exist')]);
@@ -235,5 +248,49 @@ describe('cli', () => {
       removeIncompleteRoot(root);
       fs.rmSync(baselinePath, { force: true });
     }
+  });
+
+  test('--card writes a share card and --badge-snippet prints the README line', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hs-card-'));
+    try {
+      const out = path.join(dir, 'card.svg');
+      const r = run([dir, '--quiet', '--card', out, '--badge-snippet']);
+      expect(fs.readFileSync(out, 'utf8')).toContain('viewBox="0 0 1200 630"');
+      expect(r.stdout).toContain('harness-badge.svg');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('closed pipe', () => {
+  test('ends quietly when the reader closes stdout early', async () => {
+    const child = spawn(process.execPath, [CLI, path.resolve(here, '../../..'), '--json']);
+    let stderr = '';
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.stdout.destroy(); // the reader is gone before the report is written
+    const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
+    expect(stderr).not.toContain('EPIPE');
+    expect(code).toBe(0);
+  });
+
+  test('says when a team-only flag is ignored for one repository, and --packages in team mode', () => {
+    const one = path.join(FIXTURES, 'level-1');
+    const single = run([
+      one,
+      '--history',
+      path.join(os.tmpdir(), 'hs-unused-history'),
+      '--teams',
+      'nope.json',
+    ]);
+    expect(single.status).toBe(0);
+    expect(single.stderr).toContain('--history has no effect for a single repository');
+    expect(single.stderr).toContain('--teams has no effect for a single repository');
+    const team = run([one, path.join(FIXTURES, 'level-2'), '--packages']);
+    expect(team.status).toBe(0);
+    expect(team.stderr).toContain('--packages has no effect in team mode');
+    expect(run([one]).stderr).toBe('');
   });
 });

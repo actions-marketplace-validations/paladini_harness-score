@@ -13,12 +13,17 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            node: 18
+            node: 22
           - os: windows-latest
+            node: 22
+          # macOS runners use a case-insensitive APFS volume by default, which
+          # exercises the scanner's path matching in a way Linux and Windows
+          # (case-insensitive but separator-different) do not both cover.
+          - os: macos-latest
             node: 22
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
@@ -27,16 +32,69 @@ jobs:
       - name: test
         run: npm test
 
+  runtime-node-18:
+    name: runtime (ubuntu-latest, Node 18)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 18
+          cache: npm
+      - run: npm ci
+      - name: Build and smoke-test the CLI on Node 18
+        run: |
+          npm run build -w harness-score
+          node packages/cli/dist/cli.js fixtures/level-4 --json > "$RUNNER_TEMP/harness-score-node18.json"
+          node -e "const r = require(process.argv[1]); if (r.verdicts.maturity.status !== 'complete') process.exit(1)" "$RUNNER_TEMP/harness-score-node18.json"
+
+  runtime-jsr-source:
+    name: JSR source smoke test (${{ matrix.runtime }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [deno, bun]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        if: matrix.runtime == 'deno'
+        with:
+          deno-version: v2.x
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.runtime == 'bun'
+        with:
+          bun-version: latest
+      - name: Exercise CLI and API against the L4 fixture
+        shell: bash
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+        run: |
+          if [ "$RUNTIME" = deno ]; then
+            deno run --unstable-sloppy-imports --allow-read --allow-env packages/cli/src/cli.ts fixtures/level-4 --json > "$RUNNER_TEMP/cli.json"
+            deno eval --unstable-sloppy-imports 'import { score } from "./packages/cli/src/index.ts"; console.log(JSON.stringify(score("fixtures/level-4")))' > "$RUNNER_TEMP/api.json"
+          else
+            bun packages/cli/src/cli.ts fixtures/level-4 --json > "$RUNNER_TEMP/cli.json"
+            bun -e 'import { score } from "./packages/cli/src/index.ts"; console.log(JSON.stringify(score("fixtures/level-4")))' > "$RUNNER_TEMP/api.json"
+          fi
+          node -e 'for (const file of process.argv.slice(1)) { const r = require(file); if (r.level.index !== 4 || r.verdicts.maturity.status !== "complete") process.exit(1); }' "$RUNNER_TEMP/cli.json" "$RUNNER_TEMP/api.json"
+
   checks:
     name: Full checks (ubuntu-latest, Node 22)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Validate JSR package and public types
+        working-directory: packages/cli
+        run: npx -y jsr@0.14.3 publish --dry-run --allow-dirty
       - name: Lint (biome)
         run: npm run lint
       - name: Build, test & coverage gate
@@ -191,8 +249,41 @@ jobs:
           test -z "$HS_EFFECTIVE_PERCENT"
           test ! -e "$ROOT/incomplete-badge.svg"
           test ! -e "$ROOT/incomplete-report.md"
-          test "$(node -p "require('$ROOT/harness-report.json').verdicts.maturity.status")" = "incomplete"
-          test "$(node -p "require('$ROOT/harness-report.json').verdicts.maturity.reasons[0].code")" = "unreadable-directory"
+          test "$(node -p "require('$RUNNER_TEMP/harness-report.json').verdicts.maturity.status")" = "incomplete"
+          test "$(node -p "require('$RUNNER_TEMP/harness-report.json').verdicts.maturity.reasons[0].code")" = "unreadable-directory"
+      - name: Prepare report-only smoke fixture
+        shell: bash
+        run: |
+          cp -R fixtures/level-0 "$RUNNER_TEMP/harness-action-report-only"
+          printf '{ "reportOnly": true }\n' > "$RUNNER_TEMP/harness-action-report-only/.harness-score.json"
+      - name: Report-only repository passes below the minimum
+        id: action-report-only
+        uses: ./
+        with:
+          version: 'file:${{ github.workspace }}/packages/cli'
+          working-directory: ${{ runner.temp }}/harness-action-report-only
+          min-level: '2'
+      - name: Forced enforcement rejects the report-only repository
+        id: action-report-only-forced
+        continue-on-error: true
+        uses: ./
+        with:
+          version: 'file:${{ github.workspace }}/packages/cli'
+          working-directory: ${{ runner.temp }}/harness-action-report-only
+          min-level: '2'
+          enforce-min-level: 'true'
+      - name: Verify report-only and forced enforcement results
+        shell: bash
+        env:
+          HS_LEVEL: ${{ steps.action-report-only.outputs.level }}
+          HS_ENFORCED: ${{ steps.action-report-only.outputs.enforced }}
+          HS_FORCED_OUTCOME: ${{ steps.action-report-only-forced.outcome }}
+          HS_FORCED_ENFORCED: ${{ steps.action-report-only-forced.outputs.enforced }}
+        run: |
+          test "$HS_LEVEL" = "0"
+          test "$HS_ENFORCED" = "false"
+          test "$HS_FORCED_OUTCOME" = "failure"
+          test "$HS_FORCED_ENFORCED" = "true"
       - name: Consumer-facing type packaging check (typecheck:consumer)
         run: npm run typecheck:consumer -w harness-score
       - name: Published types match runtime exports (attw)

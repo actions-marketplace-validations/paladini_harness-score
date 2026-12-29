@@ -2,7 +2,7 @@
 /**
  * Mirrors packages/cli/package.json's version into every release surface:
  * TOOL_VERSION in score.ts, jsr.json, package-lock.json, both GitHub Action
- * entrypoints, and the Action README input table. Run after
+ * entrypoints, the Action README input table, .pre-commit-hooks.yaml and the CI recipes. Run after
  * `npx changeset version` (which only bumps package.json + CHANGELOG.md) and
  * before committing a release.
  */
@@ -19,6 +19,8 @@ const scorePath = path.join(CLI_DIR, 'src', 'score.ts');
 const jsrPath = path.join(CLI_DIR, 'jsr.json');
 const lockPath = path.join(ROOT, 'package-lock.json');
 const actionPaths = [path.join(ROOT, 'action.yml'), path.join(ROOT, 'action', 'action.yml')];
+const serverJsonPath = path.join(ROOT, 'server.json');
+const preCommitPath = path.join(ROOT, '.pre-commit-hooks.yaml');
 const actionReadmePath = path.join(ROOT, 'action', 'README.md');
 
 const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
@@ -59,6 +61,44 @@ for (const actionPath of actionPaths) {
   fs.writeFileSync(actionPath, metadata.replace(actionVersionRe, `$1${version}$2`));
 }
 
+// server.json (MCP Registry) names the npm package version that serves the MCP server.
+const serverJson = JSON.parse(fs.readFileSync(serverJsonPath, 'utf8'));
+serverJson.version = version;
+for (const entry of serverJson.packages) entry.version = version;
+fs.writeFileSync(serverJsonPath, `${JSON.stringify(serverJson, null, 2)}\n`);
+
+// The pre-commit hooks pin the scanner version they run (npx harness-score@X.Y.Z).
+const preCommit = fs.readFileSync(preCommitPath, 'utf8');
+if (!/harness-score@\d+\.\d+\.\d+/.test(preCommit) || !/rev: v\d+\.\d+\.\d+/.test(preCommit)) {
+  console.error('Could not find the pinned versions in .pre-commit-hooks.yaml.');
+  process.exit(1);
+}
+fs.writeFileSync(
+  preCommitPath,
+  preCommit
+    .replace(/harness-score@\d+\.\d+\.\d+/g, `harness-score@${version}`)
+    .replace(/rev: v\d+\.\d+\.\d+/g, `rev: v${version}`),
+);
+
+// The CI recipes pin the scanner version they run, in every locale of the guide.
+const recipePaths = [
+  path.join(ROOT, 'docs', 'guide', 'ci-recipes.md'),
+  ...['es', 'hi-IN', 'pt-BR', 'zh-CN'].map((l) => path.join(ROOT, 'docs', l, 'guide', 'ci-recipes.md')),
+];
+for (const recipePath of recipePaths) {
+  const recipe = fs.readFileSync(recipePath, 'utf8');
+  if (!/harness-score@\d+\.\d+\.\d+/.test(recipe)) {
+    console.error(`Could not find the pinned version in ${path.relative(ROOT, recipePath)}.`);
+    process.exit(1);
+  }
+  fs.writeFileSync(
+    recipePath,
+    recipe
+      .replace(/harness-score@\d+\.\d+\.\d+/g, `harness-score@${version}`)
+      .replace(/rev: v\d+\.\d+\.\d+/g, `rev: v${version}`),
+  );
+}
+
 const actionReadme = fs.readFileSync(actionReadmePath, 'utf8');
 const actionReadmeVersionRe =
   /^(\| `version` \| `)[^`]+(` \| harness-score npm version or package spec \|)$/m;
@@ -70,10 +110,10 @@ fs.writeFileSync(actionReadmePath, actionReadme.replace(actionReadmeVersionRe, `
 
 // JSON.stringify expands short arrays onto multiple lines; Biome restores the
 // repository's canonical JSON formatting.
-const format = spawnSync('npx', ['biome', 'format', '--write', jsrPath, lockPath], {
+const biomeCliPath = path.join(ROOT, 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+const format = spawnSync(process.execPath, [biomeCliPath, 'format', '--write', jsrPath, lockPath], {
   cwd: ROOT,
   stdio: 'inherit',
-  shell: process.platform === 'win32',
 });
 if (format.status !== 0) {
   console.error('Failed to format versioned JSON files after version sync.');

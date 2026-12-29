@@ -94,6 +94,11 @@ describe('plugins/shared path config sync', () => {
       'package-lock.json',
       JSON.stringify({ packages: { 'packages/cli': { version: '1.5.3' } } }),
     );
+    writeFixture(
+      root,
+      'server.json',
+      JSON.stringify({ version: '1.5.3', packages: [{ registryType: 'npm', version: '1.5.3' }] }),
+    );
     const action =
       "inputs:\n  version:\n    description: 'version'\n    required: false\n    default: '1.5.3'\n";
     writeFixture(root, 'action.yml', action);
@@ -104,29 +109,41 @@ describe('plugins/shared path config sync', () => {
       '| `version` | `1.5.3` | harness-score npm version or package spec |\n',
     );
 
-    const bin = path.join(root, 'bin');
-    fs.mkdirSync(bin);
-    if (process.platform === 'win32') {
-      writeFixture(root, 'bin/npx.cmd', '@exit /b 0\r\n');
-    } else {
-      writeFixture(root, 'bin/npx', '#!/bin/sh\nexit 0\n');
-      fs.chmodSync(path.join(bin, 'npx'), 0o755);
+    writeFixture(
+      root,
+      '.pre-commit-hooks.yaml',
+      '# rev: v1.5.3\n- id: a\n  entry: npx --yes harness-score@1.5.3\n- id: b\n  entry: npx --yes harness-score@1.5.3 --quiet\n',
+    );
+
+    for (const dir of ['guide', 'es/guide', 'hi-IN/guide', 'pt-BR/guide', 'zh-CN/guide']) {
+      writeFixture(
+        root,
+        `docs/${dir}/ci-recipes.md`,
+        'run: npx -y harness-score@1.5.3 --min-level 2\nrev: v1.5.3\n',
+      );
     }
+
+    writeFixture(root, 'node_modules/@biomejs/biome/bin/biome', 'process.exit(0);\n');
 
     try {
       const result = spawnSync(process.execPath, [path.join(root, 'scripts/sync-version.mjs')], {
         cwd: root,
         encoding: 'utf8',
-        env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` },
       });
       expect(result.status, result.stderr).toBe(0);
       expect(fs.readFileSync(path.join(root, 'action/README.md'), 'utf8')).toContain(
         '| `version` | `9.9.9` | harness-score npm version or package spec |',
       );
+      const hooks = fs.readFileSync(path.join(root, '.pre-commit-hooks.yaml'), 'utf8');
+      expect(hooks).toContain('rev: v9.9.9');
+      expect(hooks.match(/harness-score@9\.9\.9/g)).toHaveLength(2);
+      expect(fs.readFileSync(path.join(root, 'docs/es/guide/ci-recipes.md'), 'utf8')).toBe(
+        'run: npx -y harness-score@9.9.9 --min-level 2\nrev: v9.9.9\n',
+      );
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
-  });
+  }, 10_000);
 
   test('generated TOOL_PATHS matches PLUGIN_TOOL_PATHS from the CLI harness registry exactly', () => {
     for (const [toolId, paths] of Object.entries(PLUGIN_TOOL_PATHS)) {
@@ -137,6 +154,7 @@ describe('plugins/shared path config sync', () => {
       expect(tool.mcpConfigPath).toBe(paths.mcpConfigPath);
     }
     expect(Object.keys(TOOL_PATHS).sort()).toEqual(Object.keys(PLUGIN_TOOL_PATHS).sort());
+    expect(PLUGIN_TOOL_PATHS).not.toHaveProperty('devin');
   });
 
   test('every shipped plugin in TOOLS derives its paths from TOOL_PATHS', () => {

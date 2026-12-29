@@ -2,70 +2,59 @@
 
 ## What this is
 
-A monorepo shipping AI coding harness engineering as a product: a guide
-(VitePress → GitHub Pages), the deterministic, harness-agnostic
-`harness-score` CLI, a growing family of thin per-tool plugins under
-`plugins/` (Cursor is the flagship/most fully-developed target; see
-`PLUGINS-ROADMAP.md` for the others), and a GitHub Action. The repo
-dogfoods its own scanner: it must always score **L4** (`npm run scan`).
+A monorepo that ships AI coding harness engineering as a product: the
+deterministic `harness-score` CLI, a VitePress guide (GitHub Pages), thin
+per-tool plugins under `plugins/`, and a GitHub Action. The repo dogfoods its
+own scanner and must stay at **L4** (`npm run scan`; CI gates it).
 
 ## Layout
 
-- `packages/cli/` — the scanner. TypeScript, ESM, **zero runtime deps**.
-  - `packages/cli/src/checks/` — one file per dimension (see `.cursor/rules/checks.mdc`)
-  - `packages/cli/src/score.ts` — the maturity model (levels L0–L4)
-- `docs/` — the VitePress guide. `docs/guide/measure-and-improve.md` holds
-  the check catalog with one `{#<check-id>}` anchor per check.
-- `plugins/` — one directory per tool (`cursor/`, `claude-code/`, …), plus
-  `shared/` holding the single prose source templated into each
-  (`npm run plugins:generate`, checked by `npm run plugins:sync-check`).
-  Root `.claude-plugin/marketplace.json` lists the Claude Code entry.
+- `packages/cli/` — the scanner (TypeScript, ESM). One file per dimension in
+  `src/checks/`; the maturity model in `src/score.ts`.
+- `packages/cli/web/` — esbuild bundle of the same scanner for the browser page `docs/public/try/` (in-memory `fs`/`path` shims, GitHub fetcher). `npm run web:build`; `test/web.test.ts` keeps its reports identical to the CLI's. Do not fork scoring logic there.
+- `docs/` — the guide, in five locales (en, pt-BR, es, zh-CN, hi-IN).
+  `docs/guide/measure-and-improve.md` is the check catalog.
+- `plugins/` — one directory per tool plus `shared/`, the single prose source
+  templated into each (`npm run plugins:generate`).
 - `action/` — composite GitHub Action wrapping the CLI.
-- `fixtures/level-0..4/` — sample repos pinned to each maturity level by
-  tests. Changing a check usually changes a fixture.
+- `fixtures/` — sample repos pinned to each maturity level by tests. They are
+  test assertions: change them only when you mean to change what a level means.
 
-Project-local agent skill:
-
-- `.agents/skills/pr-release-audit/SKILL.md` — complete PR/release audit,
-  including current official vendor documentation, site/docs parity, release
-  metadata, and explicit contributor credit. Use it for PR and release work;
-  its release-note and attribution gates are mandatory.
+Skills in `.agents/skills/`: `release` (versioning and publishing) and
+`pr-release-audit` (PR review and release readiness). Use them for that work.
 
 ## Build & test
 
-- `npm test` — builds the CLI (`tsup`), typechecks `packages/cli/src/` and the
-  packaging-level consumer smoke test (`packages/cli/test/types/smoke.ts`, imports from
-  `dist/`, not `src/`), then runs vitest.
-- `npm run lint` — Biome (lints + checks formatting).
-- `npm run scan` — self-audit; must report L4.
-- `npm run docs:build` — builds the guide; must pass (dead links fail it).
-- `npm run bench` — scan-time benchmark against a synthetic large repo; use it
-  before/after touching `packages/cli/src/scan.ts`.
-- Tests MUST pass before any commit.
+- `npm test` — build, typecheck, vitest. Must pass before a commit.
+- `npm run lint` — Biome.
+- `npm run scan` — self-audit, must report L4.
+- `npm run docs:build` — fails on dead links.
+- `npm run docs:matrix` — regenerates the guide's support matrix from
+  `harness/registry.ts`; never edit that table by hand.
+- `npm run bench` — before and after touching `packages/cli/src/scan.ts`.
 
-## Non-negotiable conventions
+The tests enforce most cross-file rules (check IDs, points and thresholds
+synced across `score.ts`, `maturity-model.md` and `measure-and-improve.md`;
+locale file and anchor parity). When one fails, fix the source of the drift
+rather than the test.
 
-- The CLI stays 100% deterministic: no LLM calls, no network, no telemetry,
-  no `Date.now()`-dependent output. Filesystem reads and parsing only.
-- `packages/cli` keeps **zero runtime dependencies** (fast `npx`, no supply
-  chain surface). Dev dependencies are fine.
-- The maturity model lives in three places that must change together:
-  `packages/cli/src/score.ts` (implementation), `docs/guide/maturity-model.md` (levels
-  + dimension point totals), `docs/guide/measure-and-improve.md` (check
-  catalog). `packages/cli/test/docs.test.ts` and
-  `packages/cli/test/maturity-sync.test.ts` enforce that check IDs, points,
-  dimension totals, and level thresholds all stay in sync across every one
-  of those three files — not just anchors in the check catalog.
-- Check IDs (`CTX-01`, …) are public API: never renumber or reuse them.
-- `Check.run(ctx)` and `ScanContext.read()`/`.matching()` are synchronous
-  by contract — part of the public API (`packages/cli/src/index.ts`).
-  Don't make them async as a perf fix; that's a breaking (major-version)
-  change, not a drive-by tweak.
-- User-facing changes get a changeset (`npm run changeset` at the repo
-  root) in the same PR — see `RELEASING.md`.
+## Conventions
 
-## Do not touch
-
-- `fixtures/` files unless you are deliberately changing what a maturity
-  level means — they are test assertions, not examples to "improve".
-- Version numbers are bumped by the release skill, not ad hoc.
+- The CLI is deterministic: no LLM calls, no network, no telemetry, no
+  time-dependent output. A check that needs judgment belongs in the guide as
+  advice, not in the CLI.
+- `packages/cli` has zero runtime dependencies. Dev dependencies are fine.
+- Check IDs (`CTX-01`, …) are public API: never renumber, reuse or delete one.
+  Deprecate by making the check always pass.
+- `Check.run(ctx)` and `ScanContext.read()`/`.matching()` are synchronous by
+  contract; making them async is a major-version change.
+- Guide changes land in all five locales in the same PR
+  (see `.cursor/rules/docs-i18n-parity.mdc`).
+- User-facing changes get a changeset (`npm run changeset`); see `RELEASING.md`.
+  Version numbers are bumped by the release skill only.
+- Credit issue reporters and external contributors by GitHub handle in the PR
+  body, the changeset and the release notes, even when they did not open the PR.
+- Public GitHub text on this repo (comments, reviews, changesets, release
+  notes) is in English.
+- To finish someone else's open PR, push to that PR's head branch, not to
+  local `main`.

@@ -1,3 +1,4 @@
+import { findDeclarativeGuardrails } from '../harness/guardrails.js';
 import { hookCommandPathsResolve, readNormalizedHooks } from '../harness/hooks.js';
 import type { Check } from '../types.js';
 
@@ -8,16 +9,17 @@ export const hookChecks: Check[] = [
     title: 'Hooks configuration present and valid JSON',
     points: 4,
     remediation:
-      'Create a hooks configuration (.cursor/hooks.json or .claude/settings.json hooks key) — hooks are the harness layer that can observe and control the agent loop deterministically.',
+      'Create a hooks configuration (.cursor/hooks.json, .claude/settings.json or .commandcode/settings.json hooks key, .github/hooks/*.json, .codex/hooks.json, .gemini/settings.json hooks key, Devin .devin/hooks.v1.json, Antigravity .agents/hooks.json, Kiro .kiro/hooks/*.json, or Cline .clinerules/hooks/<Event> scripts) — hooks are the harness layer that can observe and control the agent loop deterministically.',
     run(ctx) {
       const hooks = readNormalizedHooks(ctx);
       if (!hooks) {
         return {
           passed: false,
-          evidence: 'No .cursor/hooks.json or .claude/settings.json hooks configuration found.',
+          evidence:
+            'No .cursor/hooks.json, .claude/settings.json or .commandcode/settings.json hooks key, .github/hooks/*.json, .codex/hooks.json, .gemini/settings.json hooks key, plugin hooks/hooks.json, Devin, Antigravity, Kiro, or Cline hooks config found.',
         };
       }
-      if (!hooks.hasHooksObject) {
+      if (!hooks.hasEventMap) {
         return {
           passed: false,
           evidence: `${hooks.source}: ${hooks.structuralErrors[0] ?? 'hooks object is missing.'}`,
@@ -43,7 +45,10 @@ export const hookChecks: Check[] = [
       if (!hooks) {
         return { passed: false, evidence: 'No parseable hooks configuration.' };
       }
-      const passed = hooks.hasVersion && hooks.events.length > 0 && hooks.structuralErrors.length === 0;
+      const passed =
+        hooks.versionRequirement !== 'missing' &&
+        hooks.events.length > 0 &&
+        hooks.structuralErrors.length === 0;
       return {
         passed,
         evidence:
@@ -51,7 +56,7 @@ export const hookChecks: Check[] = [
             ? `${hooks.source} has no registered events.`
             : hooks.structuralErrors.length > 0
               ? `${hooks.source}: ${hooks.structuralErrors.join(' ')}`
-              : !hooks.hasVersion
+              : hooks.versionRequirement === 'missing'
                 ? `${hooks.source} is missing required version metadata.`
                 : `${hooks.source}: events: ${hooks.events.join(', ')}.`,
         warnings: hooks.eventWarnings,
@@ -61,21 +66,30 @@ export const hookChecks: Check[] = [
   {
     id: 'HKS-03',
     dimension: 'hooks',
-    title: 'Gate hook guards risky operations',
+    title: 'Risky operations are gated',
     points: 4,
     remediation:
-      'Register a gate hook (Cursor: beforeShellExecution / beforeMCPExecution / preToolUse; Claude Code: PreToolUse) that returns allow/deny/ask for destructive operations.',
+      'Register a gate hook (Cursor: beforeShellExecution / beforeMCPExecution / preToolUse / beforeReadFile; Claude Code, Command Code, Codex, Devin, or Copilot: PreToolUse / PermissionRequest / preToolUse; Antigravity or Cline: PreToolUse; Gemini CLI: BeforeTool; Kiro: PreToolUse / PermissionRequest), or commit a declarative guardrail: Claude Code permissions.deny / permissions.ask or sandbox.enabled in .claude/settings.json, Codex .codex/rules/*.rules with decision "forbidden" or "prompt", OpenCode ask/deny permission rules in opencode.json, or Kiro .kiro/settings/sandbox.json with "enabled": true.',
     run(ctx) {
       const hooks = readNormalizedHooks(ctx);
-      if (!hooks) {
-        return { passed: false, evidence: 'No parseable hooks configuration.' };
+      if (hooks && hooks.gateEvents.length > 0) {
+        return { passed: true, evidence: `Gate hook(s) registered on: ${hooks.gateEvents.join(', ')}.` };
       }
-      return hooks.gateEvents.length > 0
-        ? { passed: true, evidence: `Gate hook(s) registered on: ${hooks.gateEvents.join(', ')}.` }
-        : {
-            passed: false,
-            evidence: `No gate hooks registered in ${hooks.source}.`,
-          };
+      const guardrails = findDeclarativeGuardrails(ctx);
+      if (guardrails.length > 0) {
+        const first = guardrails[0]!;
+        const more = guardrails.length > 1 ? ` (+${guardrails.length - 1} more file(s))` : '';
+        return {
+          passed: true,
+          evidence: `Declarative guardrail in ${first.source}: ${first.detail}${more}.`,
+        };
+      }
+      return {
+        passed: false,
+        evidence: hooks
+          ? `No gate hooks registered in ${hooks.source}, and no declarative permission or sandbox rules found.`
+          : 'No gate hooks, and no declarative permission or sandbox rules found.',
+      };
     },
   },
   {
@@ -84,7 +98,7 @@ export const hookChecks: Check[] = [
     title: 'Feedback hook observes agent output',
     points: 2,
     remediation:
-      'Register a feedback hook (Cursor: afterFileEdit / postToolUse / stop; Claude Code: PostToolUse) — e.g. auto-format edited files or run a quick lint.',
+      'Register a feedback hook (Cursor: afterFileEdit / postToolUse / stop; Claude Code/Codex: PostToolUse; Command Code: PostToolUse / Stop; Devin or Antigravity: PostToolUse / Stop; Copilot: postToolUse / agentStop; Cline: PostToolUse / TaskComplete; Gemini CLI: AfterTool / AfterAgent; Kiro: PostToolUse / PostFileSave / Stop) — e.g. auto-format edited files or run a quick lint.',
     run(ctx) {
       const hooks = readNormalizedHooks(ctx);
       if (!hooks) {
@@ -131,7 +145,7 @@ export const hookChecks: Check[] = [
       return missing.length === 0
         ? {
             passed: true,
-            evidence: `All ${validated} repository path reference(s) resolve to committed files.`,
+            evidence: `All ${validated} repository path reference(s) were found or exempted (node_modules/.bin). Git tracking is not checked.`,
           }
         : { passed: false, evidence: `Hook command path(s) reference missing files: ${missing.join(' | ')}` };
     },

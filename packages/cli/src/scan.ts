@@ -1,5 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { isTrackedPath, readTrackedPaths } from './git-index.js';
+import { filterGlob } from './references/glob.js';
 import type { ScanContext, ScanIncompleteReason } from './types.js';
 import { compareLexically } from './util.js';
 
@@ -44,6 +46,7 @@ const MAX_FILES = 1_000_000;
 /** Never read file bodies larger than this (binary/artifact protection). */
 const MAX_READ_BYTES = 512 * 1024;
 
+/** Additional files made visible to the effective scan. */
 export interface ScanOverlay {
   label: string;
   /** Repo-relative path → absolute path for reading (repo wins on conflict). */
@@ -52,8 +55,13 @@ export interface ScanOverlay {
   incompleteReasons?: ScanIncompleteReason[];
 }
 
+/** Filesystem discovery and overlay options for a scan context. */
 export interface CreateScanOptions {
   overlays?: ScanOverlay[];
+  /** Exact repo-relative paths to scan inside directories otherwise skipped. */
+  includePaths?: string[];
+  /** Exact repo-relative files or directories to leave out of the scan entirely. */
+  exclude?: string[];
 }
 
 function safeRealpath(p: string): string | null {
@@ -67,6 +75,8 @@ function safeRealpath(p: string): string | null {
 interface WalkOptions {
   maxDepth?: number;
   maxFiles?: number;
+  includePaths?: string[];
+  exclude?: string[];
   readDirectory?: (directory: string) => fs.Dirent[];
   statPath?: (path: string) => fs.Stats;
 }
@@ -76,6 +86,7 @@ interface PendingDirectory {
   rel: string;
   depth: number;
   real: string;
+  includeOnly: boolean;
 }
 
 export interface WalkResult {
@@ -110,9 +121,14 @@ export function walkDirectory(root: string, options: WalkOptions = {}): WalkResu
   const statPath = options.statPath ?? fs.statSync;
   const files: string[] = [];
   const incompleteReasons: ScanIncompleteReason[] = [];
+  const includePaths = [...new Set(options.includePaths ?? [])];
+  const includedPathSet = new Set(includePaths);
+  const excludedPathSet = new Set(options.exclude ?? []);
+  const isIncludedPathAncestor = (rel: string): boolean =>
+    includePaths.some((includePath) => includePath.startsWith(`${rel}/`));
   const rootReal = safeRealpath(root) ?? path.resolve(root);
   const visitedRealDirs = new Set<string>();
-  const stack: PendingDirectory[] = [{ abs: root, rel: '', depth: 0, real: rootReal }];
+  const stack: PendingDirectory[] = [{ abs: root, rel: '', depth: 0, real: rootReal, includeOnly: false }];
   const deferredSymlinkDirs: PendingDirectory[] = [];
 
   while (stack.length > 0 || deferredSymlinkDirs.length > 0) {
@@ -137,9 +153,16 @@ export function walkDirectory(root: string, options: WalkOptions = {}): WalkResu
     const childSymlinkDirs: PendingDirectory[] = [];
     for (const entry of entries) {
       const rel = dir.rel === '' ? entry.name : `${dir.rel}/${entry.name}`;
+      if (excludedPathSet.has(rel)) continue;
+      const isIncludedPath = includedPathSet.has(rel);
+      const isIncludedAncestor = isIncludedPathAncestor(rel);
+      if (dir.includeOnly && !isIncludedPath && !isIncludedAncestor) continue;
+      // Preserve the fast path for generated-directory symlinks: unless the
+      // configured path selects this entry or a descendant, do not inspect it.
       if (
-        SKIP_RELATIVE_PATHS.has(rel) ||
-        (SKIP_DIRS.has(entry.name) && (entry.isDirectory() || entry.isSymbolicLink()))
+        (SKIP_DIRS.has(entry.name) || SKIP_RELATIVE_PATHS.has(rel)) &&
+        !isIncludedPath &&
+        !isIncludedAncestor
       ) {
         continue;
       }
@@ -172,19 +195,29 @@ export function walkDirectory(root: string, options: WalkOptions = {}): WalkResu
         isFile = stat.isFile();
       }
 
+      const isSkippedDirectory = SKIP_DIRS.has(entry.name) && isDir;
+      const isSkippedPath = SKIP_RELATIVE_PATHS.has(rel);
+      if ((isSkippedDirectory || isSkippedPath) && !isIncludedPath && !isIncludedAncestor) {
+        continue;
+      }
+
       if (isDir) {
+        const includeOnly =
+          (dir.includeOnly && isIncludedAncestor && !isIncludedPath) ||
+          ((isSkippedDirectory || isSkippedPath) && !isIncludedPath && isIncludedAncestor);
         if (maxDepth !== undefined && dir.depth >= maxDepth) {
           addFirstReason(incompleteReasons, { code: 'depth-limit', path: rel, limit: maxDepth });
           continue;
         }
         const real = symlinkReal ?? safeRealpath(abs) ?? abs;
-        const child = { abs, rel, depth: dir.depth + 1, real };
+        const child = { abs, rel, depth: dir.depth + 1, real, includeOnly };
         if (entry.isSymbolicLink()) {
           childSymlinkDirs.push(child);
         } else {
           childDirs.push(child);
         }
       } else if (isFile) {
+        if (dir.includeOnly && !isIncludedPath) continue;
         if (files.length >= maxFiles) {
           addFirstReason(incompleteReasons, {
             code: 'file-count-limit',
@@ -231,18 +264,31 @@ function buildContext(
     if (!fileSet.has(rel)) fileSet.add(rel);
   }
   const files = [...fileSet].sort();
+  const dirSet = new Set<string>();
+  for (const f of files) {
+    for (let i = f.indexOf('/'); i !== -1; i = f.indexOf('/', i + 1)) {
+      dirSet.add(f.slice(0, i));
+    }
+  }
   const contentCache = new Map<string, string | null>();
   const matchCache = new Map<string, string[]>();
+  const globCache = new Map<string, string[] | null>();
+  // Read lazily: only checks that care about tracking state pay for parsing the git index.
+  let tracked: Set<string> | null | undefined;
 
   return {
     root,
     files,
+    overlayFiles: new Set([...overlayAbsByRel.keys()].filter((rel) => !repoSet.has(rel))),
     get truncated(): boolean {
       return incompleteReasons.length > 0;
     },
     incompleteReasons,
     has(relPath: string): boolean {
       return fileSet.has(relPath);
+    },
+    hasDirectory(relPath: string): boolean {
+      return dirSet.has(relPath);
     },
     read(relPath: string): string | null {
       if (contentCache.has(relPath)) return contentCache.get(relPath)!;
@@ -280,12 +326,30 @@ function buildContext(
       matchCache.set(key, result);
       return result;
     },
+    matchingGlob(pattern: string): string[] | null {
+      if (globCache.has(pattern)) return globCache.get(pattern)!;
+      const result = filterGlob(pattern, files);
+      globCache.set(pattern, result);
+      return result;
+    },
+    isTracked(relPath: string): boolean | undefined {
+      // Overlay files live outside the repository, so git can't track them.
+      if (!repoSet.has(relPath)) return false;
+      if (tracked === undefined) tracked = readTrackedPaths(root);
+      if (tracked === null) return undefined;
+      return isTrackedPath(tracked, relPath);
+    },
   };
 }
 
+/** Build a synchronous, cached filesystem view for checks to inspect. */
 export function createScanContext(rootInput: string, options: CreateScanOptions = {}): ScanContext {
   const root = path.resolve(rootInput);
-  const { files: repoFiles, truncated: repoTruncated, incompleteReasons: repoReasons } = walkDirectory(root);
+  const {
+    files: repoFiles,
+    truncated: repoTruncated,
+    incompleteReasons: repoReasons,
+  } = walkDirectory(root, { includePaths: options.includePaths, exclude: options.exclude });
   const overlays = options.overlays ?? [];
 
   const overlayAbsByRel = new Map<string, string>();
@@ -307,9 +371,15 @@ export function createScanContext(rootInput: string, options: CreateScanOptions 
     }
   }
 
-  if (overlays.length === 0) {
-    return buildContext(root, repoFiles, effectiveReasons, overlayAbsByRel, overlayLabelByRel);
+  const context = buildContext(root, repoFiles, effectiveReasons, overlayAbsByRel, overlayLabelByRel);
+  if ((options.exclude ?? []).length > 0) {
+    // The same scan without the exclusions, built only if something asks: used to say which results the
+    // exclusions changed, and to keep the credential checks looking at everything.
+    let full: ScanContext | undefined;
+    context.unexcluded = () => {
+      full ??= createScanContext(rootInput, { ...options, exclude: [] });
+      return full;
+    };
   }
-
-  return buildContext(root, repoFiles, effectiveReasons, overlayAbsByRel, overlayLabelByRel);
+  return context;
 }

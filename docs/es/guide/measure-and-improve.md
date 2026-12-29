@@ -14,7 +14,7 @@ un nivel de madurez con los gaps exactos al siguiente:
   harness-score v1.0.0  /work/my-app
 
   Maturity: L2 · Guided   Score: 66/108 (61%)
-  Detected: Cursor, Claude Code
+  Detected: Cursor / Grok Build, Claude Code
 
   Context & Guides     ████████████████░░░░  80%
   Skills & Commands    █████████████░░░░░░░  67%
@@ -101,13 +101,128 @@ runners self-hosted con harness de usuario poblado.
 harness-score [path]              # human report (default: current directory)
 harness-score --json              # full report as JSON
 harness-score --md report.md      # markdown report (use "-" for stdout)
+harness-score --sarif harness.sarif   # SARIF 2.1.0 for Code Scanning; findings sit on AGENTS.md (or CLAUDE.md, README.md…) line 1
+harness-score --html report.html  # una página HTML autocontenida: se abre sin conexión, sin scripts, fácil de compartir. Disponible desde la 1.19.0 para un repositorio (modo equipo: 1.17.0)
+harness-score --junit junit.xml       # JUnit XML for the CI test-report tab (available from 1.18.0)
+harness-score --codequality gl-code-quality-report.json   # GitLab Code Quality widget (available from 1.18.0)
 harness-score --badge badge.svg   # SVG pill: harness + detected level (L0–L4)
 harness-score --min-level 3       # exit 1 if below L3 — the CI gate (uses gate mode)
 harness-score --diff base.json    # compare maturity against a previous --json report
 harness-score --config .harness-score.json
 harness-score --scope user        # include user-level harness in effective score
 harness-score --gate maturity     # or effective — which score --min-level uses
+harness-score --repos ~/work      # modo equipo: cada repositorio Git dentro de ~/work
 ```
+
+### Escanear varios repositorios {#team-mode}
+
+Pasa varias rutas, o `--repos <dir>` para escanear cada repositorio Git
+directamente dentro de una carpeta. Cada repositorio se escanea exactamente
+como en una ejecución única; la salida añade un resumen de todo el equipo: la
+distribución de niveles, la puntuación media, qué herramientas están
+configuradas dónde y los checks que más fallan entre los repositorios (las
+correcciones de mayor alcance).
+
+```bash
+harness-score --repos ~/work                  # cada repo Git en ~/work
+harness-score ./api ./web ./mobile            # lista explícita
+harness-score --repos ~/work --md equipo.md   # informe del equipo en markdown
+harness-score --repos ~/work --json           # JSON agregado
+harness-score --repos ~/work --min-level 2    # sale con 1 si algún repo está por debajo de L2
+harness-score --repos ~/work --diff mes-pasado.json   # qué cambió desde una ejecución guardada
+```
+
+Cada repositorio conserva su propio `.harness-score.json`, donde también puede
+declararse [solo de reporte](#report-only). `--badge` describe un solo
+repositorio y no está disponible en modo equipo. Un escaneo incompleto aparece en
+la lista, queda fuera del resumen y la ejecución sale con 2.
+
+Para ver cómo evolucionó el equipo, guarda una ejecución con
+`--json > mes-pasado.json` y después pásala a `--diff`. El informe indica qué
+repositorios mejoraron o retrocedieron (con los checks que ahora fallan o se
+corrigieron), cómo cambió la distribución de niveles y qué correcciones alcanzan
+ahora a más o menos repositorios. Los repositorios se emparejan por nombre de
+carpeta; los añadidos o eliminados se listan. Si las dos ejecuciones usaron
+versiones distintas de `harness-score`, el informe avisa de que parte del cambio
+puede venir del modelo de puntuación y no de tus repositorios.
+
+
+**Guarda un historial.** Con `--history <dir>`, cada ejecución guarda
+`<dir>/AAAA-MM-DD.json` (archivos simples que son tuyos; una segunda ejecución el
+mismo día reemplaza el archivo de ese día). La siguiente ejecución se compara con
+el snapshot anterior más reciente, así que un job semanal en CI te da "qué cambió
+desde la semana pasada" sin ninguna opción extra. Versiona la carpeta o guárdala
+como artefacto de CI. Los snapshots contienen rutas de repositorios; piénsalo antes de versionarlos en un repositorio público. Un snapshot ilegible o no comparable (corrupto, de una versión antigua o medido con otro gate) se omite con un aviso y la ejecución igualmente guarda el snapshot de hoy.
+
+**Agrupa repositorios por equipo.** `--teams equipos.json` lee
+`{"teams": {"Pagos": ["api", "ledger"], "Web": ["site", "app"]}}` (nombres de
+carpeta) y añade promedio, nivel más bajo y distribución de niveles por equipo.
+Los repositorios que no aparecen en ningún equipo van a "Unassigned"; un nombre
+que no se escaneó se señala. La lista de equipos también puede escribirse como `[{"name": "Pagos", "repos": ["api"]}]` cuando importa el orden exacto (un objeto JSON siempre lista primero los nombres numéricos como `2024`).
+
+**Una página para compartir.** `--html informe.html` escribe una sola página
+autocontenida: distribución de niveles, equipos, qué cambió desde la referencia,
+las correcciones que ayudan a más repositorios y, con `--history`, la puntuación
+media a lo largo del tiempo. No tiene scripts y no carga nada de internet, así que
+puedes enviarla por correo, adjuntarla a un ticket o abrirla sin conexión.
+
+```bash
+harness-score --repos ~/work --teams equipos.json --history ./harness-history --html informe.html
+```
+
+### Escanear una organización completa de GitHub {#org-mode}
+
+::: warning Disponible desde la 2.0.0
+`--org`, `--include-archived`, `--include-forks`, `--org-cache` y `--org-concurrency` llegan en la 2.0.0.
+:::
+
+`harness-score --org acme` puntúa todos los repositorios de una organización (o
+usuario) de GitHub sin clonar nada e imprime el mismo informe de equipo que
+`--repos`: distribución de niveles, puntuación media y las correcciones de mayor
+alcance. `--json`, `--md`, `--html`, `--teams`, `--history`, `--diff` y
+`--min-level` funcionan, y las puntuaciones coinciden con un escaneo local del mismo commit.
+
+```bash
+export GITHUB_TOKEN=...                       # o: gh auth login
+harness-score --org acme                      # repositorios públicos y privados que el token ve
+harness-score --org acme --html informe.html --history ./harness-history
+harness-score --org acme --org-cache ./.org-cache   # reanudable: una ejecución interrumpida continúa donde quedó
+```
+
+**Este es el único lugar donde el escáner usa la red**, y solo cuando pasas
+`--org`; cualquier otra ejecución sigue sin conexión y el código de red ni siquiera se carga.
+El token se envía únicamente a `api.github.com` y `raw.githubusercontent.com`, y
+el escáner lee la lista de repositorios, cada árbol de archivos y solo los
+archivos que las comprobaciones necesitan. El token sale de `GITHUB_TOKEN`,
+`GH_TOKEN` o de un `gh auth login` existente; nunca se acepta como argumento, se
+imprime ni se guarda. Sin token solo hay acceso a repositorios públicos, con el límite de 60 solicitudes por hora de GitHub.
+
+- **Qué repositorios.** Los archivados y los forks se omiten; usa
+  `--include-archived` o `--include-forks` para puntuarlos. Los repositorios vacíos también se omiten.
+- **Límites de tasa.** Las esperas cortas se hacen solas. Cuando GitHub pide una
+  espera larga, la ejecución se detiene, lista lo que no se escaneó y sale con
+  código 2; con `--org-cache <dir>` (un JSON por repositorio, indexado por commit),
+  repetir el mismo comando continúa desde ahí. Los commits sin cambios salen de la caché.
+- **Organizaciones grandes.** `--org-concurrency <n>` (por defecto 4, máximo 16)
+  fija cuántos repositorios se puntúan en paralelo. Un repositorio demasiado
+  grande para que GitHub lo liste de una vez, o que exija leer más de 1.500
+  archivos, se informa como no escaneado (púntualo en local) y la ejecución sale con código 2.
+- **Límites.** `--config`, `--scope`, `--references` y `--conflicts` leen archivos
+  locales y no están disponibles con `--org`; se respeta el `.harness-score.json`
+  de cada repositorio y nunca se leen archivos de harness a nivel de usuario.
+- **Una ejecución parcial lo dice.** Si falta algún repositorio seleccionado, `--org --json`
+  imprime un documento `org-report` con `scanComplete` y `coverage` (con `scanComplete`, `failed`, `notScanned` y los
+  repositorios omitidos con su motivo) y los informes de terminal, Markdown y HTML
+  empiezan con "INCOMPLETE: N of M repositories", para que un informe parcial no pase por completo.
+- **La caché guarda datos privados.** `--org-cache` almacena el informe de cada
+  repositorio (rutas y líneas de evidencia, también de repositorios privados) en
+  archivos solo del propietario, nunca el token. Mantenla fuera de cualquier
+  repositorio que subas. Una entrada solo se reutiliza para el mismo commit, la
+  misma versión del escáner y las mismas opciones. Sin caché, cada repositorio
+  cuesta de dos a tres solicitudes (60 por hora sin token). Borra la carpeta (`rm -r <dir>`) cuando ya no la necesites.
+- **Configuración por repositorio.** Se respeta el `.harness-score.json` de cada
+  repositorio (incluido `reportOnly`), como en un escaneo local.
+- **Informes a lo largo del tiempo.** `--html`, `--history` y `--diff` funcionan como en el modo equipo. Una ejecución que dejó repositorios fuera no guarda instantánea (la siguiente comparación los daría por eliminados), y su diff incluye `scanComplete: false` y `coverage`. `--org-group-by topics` agrupa por temas de GitHub; usa `--teams <archivo>` para tu propia agrupación (no ambos).
 
 ### Seguir puntuación en el tiempo {#diff-mode}
 
@@ -132,6 +247,22 @@ harness-score --diff baseline.json     # see what moved
 `--diff` funciona con `--json` (agrega `current`/`baseline`/`diff` al
 payload) y `--md` (agrega sección "Compared to baseline") — es lo que la
 GitHub Action usa para comentar "puntuación subió de L2 a L3" en PRs.
+
+## Generar los archivos que faltan {#init}
+
+```bash
+npx harness-score init            # vista previa: archivos, evidencia, nivel antes y después
+npx harness-score init --write    # crea los archivos que aún no existen
+npx harness-score init --force    # también sobrescribe archivos existentes (explícito, nunca por defecto)
+```
+
+`init` va del score a la corrección. Lee hechos del repositorio (scripts y lockfile de `package.json`, `pyproject.toml`, `go.mod`, `Cargo.toml`, targets del `Makefile`, configs de linter, directorios de primer nivel, nombres de workflows de CI) y escribe un `AGENTS.md` con los comandos reales y un `.claude/settings.json` con una regla deny para force push (si existe `.git`), una regla deny para leer `.env` (si existen) y un hook de feedback que ejecuta el formateador o linter detectado tras cada edición.
+
+Para las herramientas que el repositorio ya usa, `init` escribe el archivo de esa herramienta: `.cursor/hooks.json` con un hook de feedback de lint cuando existe `.cursor/` o `.cursorrules`, y `.codex/rules/default.rules` con una regla `forbidden` para force push cuando existe `.codex/`. Claude Code es el valor por defecto cuando no se ve ninguna herramienta. Los gates de Cursor requieren un script, así que no se inventa ninguno.
+
+Gemini CLI (`GEMINI.md` o `.gemini/`) recibe `.gemini/settings.json` con un hook de lint en `AfterTool`, y GitHub Copilot (`.github/copilot-instructions.md` o `.github/hooks/`) recibe `.github/hooks/lint-after-edit.json` con un hook de lint en `postToolUse`. Solo un linter rápido (eslint, ruff, rubocop, composer lint) se ejecuta tras cada edición; los que dependen de compilar, como clippy o golangci-lint, quedan en la checklist de `AGENTS.md`. Kiro aún no se escribe porque su formato de hooks no está confirmado.
+
+Es determinista (sin LLM, sin red) y conservador: un archivo sin nada real que decir no se genera, las secciones sin hechos detectados se omiten en vez de rellenarse, y la vista previa muestra el score antes y después, calculado sobre los archivos que se escribirían. Lo que no se puede leer del repositorio (arquitectura, reglas innegociables, reglas con alcance, skills) se lista como pendiente para una persona. Un archivo existente nunca se sobrescribe sin `--force`, y los enlaces simbólicos nunca se siguen al escribir. Para escanear un directorio llamado `init`, usa `./init`.
 
 ## El plugin Cursor {#the-cursor-plugin}
 
@@ -166,6 +297,123 @@ O usa la action empaquetada, que también emite el badge:
     min-level: '3'
     badge: 'harness-badge.svg'
 ```
+
+### Repositorios solo de reporte {#report-only}
+
+Un repositorio heredado puede estar por debajo del mínimo que exiges a los
+servicios nuevos. Para mantenerlo en el reporte sin hacer fallar el CI, decláralo
+en el `.harness-score.json` del propio repositorio:
+
+```json
+{ "reportOnly": true }
+```
+
+El repositorio se sigue escaneando, puntuando, listando y contando en los promedios
+del equipo. Solo cambia una cosa: un nivel por debajo de `--min-level` ya no hace
+fallar la ejecución por su causa. Los reportes de terminal, Markdown y JSON y el
+resumen del job de la Action indican que el mínimo no se exigió y por qué.
+
+Con un mínimo de L2, un repositorio heredado en L0 con `reportOnly` y un servicio nuevo:
+
+| Escaneo | Servicio nuevo en L1 | Servicio nuevo en L2 |
+|---|---|---|
+| Escaneo de equipo | exit 1, solo el servicio figura como fallido | exit 0 |
+| Escaneo de equipo con `--enforce-min-level` | exit 1, figuran ambos | exit 1, figura el heredado |
+| Solo el repositorio heredado | exit 0 | exit 0 |
+| Solo el servicio nuevo | exit 1 | exit 0 |
+
+Una configuración inválida, un error de uso o un escaneo incompleto en el gate siguen saliendo con 2.
+
+```yaml
+# Escaneo de equipo: los heredados se listan y a los servicios nuevos se les exige L2
+- run: npx -y harness-score@1.17.0 --repos ./checkouts --min-level 2 --md team.md
+
+# O en cada repositorio, con la Action
+- uses: paladini/harness-score@v1
+  with:
+    min-level: '2'
+    # enforce-min-level: 'true'   # ignora reportOnly
+```
+
+**Quién decide.** Primero `--enforce-min-level` (input `enforce-min-level` de la
+Action), después el archivo indicado con `--config` y por último el archivo del
+propio repositorio. Un `--config` explícito reemplaza por completo el archivo del
+repositorio: si no incluye `reportOnly`, el mínimo se exige a todos los
+repositorios escaneados; si lo incluye, a ninguno.
+
+**Gobernanza.** Quien pueda modificar `.harness-score.json` puede eximir al
+repositorio, incluso en el mismo pull request que se está verificando. Exige
+revisión de ese archivo (por ejemplo, con `CODEOWNERS`) o usa
+`--enforce-min-level` en un workflow que el pull request no pueda editar.
+
+**Orden de adopción.** `reportOnly` requiere harness-score 1.17.0 o posterior. Las
+versiones anteriores rechazan las claves desconocidas y salen con 2. Por eso,
+actualiza primero todas las versiones fijadas de la CLI y de la Action que escanean
+el repositorio y solo después haz commit de la clave. Una Action antigua que ejecuta
+una CLI más nueva mediante `version` ignora la declaración y sigue exigiendo el
+mínimo. `enforce-min-level: 'true'` también requiere 1.17.0 o posterior.
+
+### Política de la empresa y excepciones {#policies-and-waivers}
+
+_Disponible desde la 1.20.0._ Las versiones anteriores rechazan `policy`, `waivers` y `--policy` por desconocidos.
+
+Una empresa puede fijar su propio listón y registrar excepciones justificadas, sin tocar la puntuación. Son dos piezas.
+
+**Una política compartida** es un archivo JSON local que reutilizan muchos repositorios:
+
+```json
+{
+  "name": "Acme engineering baseline",
+  "require": ["CTX-01", "HKS-03", "CI-02"],
+  "minLevel": 2,
+  "maxWaiverDays": 90,
+  "noWaiver": ["HKS-03"],
+  "allowRepoWaivers": false,
+  "approvedWaivers": []
+}
+```
+
+Aplícala con `--policy ../policies/acme.json`. Un repositorio también puede nombrar una en su `.harness-score.json` con `"policy": "policies/acme.json"`, pero esa ruta debe quedar dentro del repositorio (se rechazan los enlaces simbólicos que salen de él), porque el archivo lo controla quien edita el repositorio. El archivo se lee solo del disco: harness-score nunca lo descarga, nunca ejecuta código de un repositorio escaneado (salvo que pases `--verify`) y nunca imprime el contenido de un archivo de política en un error.
+
+**Las excepciones (`waivers`)** viven en el `.harness-score.json` del repositorio. Cada una exige un check, un motivo, un responsable y una fecha de vencimiento:
+
+```json
+{
+  "waivers": [
+    {
+      "check": "HKS-03",
+      "reason": "Vendor sandbox blocks hooks until the migration ends",
+      "owner": "platform-team",
+      "expires": "2027-03-31"
+    }
+  ]
+}
+```
+
+Qué hace cada parte:
+
+- `require` lista los checks que deben pasar en todo repositorio. Un check requerido que falla es una violación de la política y la ejecución termina con código 1.
+- Una excepción perdona un check requerido que falla hasta la fecha `expires`, inclusive. Pasado ese día la violación vuelve, así las excepciones no se eternizan.
+- `maxWaiverDays` rechaza excepciones que vencen demasiado lejos. `noWaiver` lista checks que nadie puede exceptuar. `HYG-03`, `HYG-04` y `HYG-06` (credenciales filtradas) nunca pueden exceptuarse.
+- Apagar (`off`) un check requerido en `rules` es una violación, no una exención.
+- `minLevel` es el nivel que el repositorio debe alcanzar de verdad.
+- `allowRepoWaivers: false` hace que la política ignore las excepciones escritas en la configuración del propio repositorio (aparecen como `rejected`). Solo cuentan las `approvedWaivers` de la política (mismos campos que una excepción, aplicadas a todo repositorio que use la política). Úsalo cuando las excepciones deban aprobarlas la empresa y no el equipo comprobado.
+- `noExclude: true` hace que cualquier repositorio que defina `scan.exclude` viole la política. Sin ello, un check exigido que falla y solo pasa porque `scan.exclude` oculta la evidencia es una violación `required-excluded` (disponible desde la 1.21.0).
+
+**La puntuación nunca cambia.** Una excepción solo cambia el veredicto de la política. Puntos, porcentaje, nivel, dimensiones y cada resultado de check quedan exactamente como se midieron, así que dos repositorios siguen siendo comparables. Todo informe (terminal, Markdown y JSON) lista cada excepción con responsable, vencimiento, motivo y estado (`active`, `expired`, `unused` o `rejected`) en el bloque `policy`. Las excepciones que ya no perdonan nada aparecen como `unused` para que se eliminen.
+
+**El resultado depende del día.** El vencimiento se juzga con la fecha de hoy (UTC) y el informe la registra en `policy.asOf`. Para obtener la misma respuesta cualquier día, en pruebas o para ver qué vence el mes próximo, usa `--as-of 2027-04-01`. Nada más en harness-score lee el reloj.
+
+```bash
+harness-score --policy ../policies/acme.json --min-level 2
+harness-score --policy ../policies/acme.json --as-of 2027-04-01   # qué vence antes de abril
+```
+
+En modo equipo (`--repos`), cada repositorio se juzga con sus propias excepciones y cada violación se lista en stderr con la ruta del repositorio.
+
+**Gobernanza.** Quien pueda editar `.harness-score.json` puede añadir una excepción, también en el pull request que se está comprobando. Toda excepción activa que viene del repositorio se imprime en stderr como "waiver granted by repo config", pero eso no es aprobación: los revisores deben aprobar las ediciones de este archivo, idealmente con `CODEOWNERS` en `.harness-score.json`. Para quitar la decisión al repositorio, pasa `--policy` desde un workflow que el pull request no pueda editar, con `"allowRepoWaivers": false`. `reportOnly` relaja solo `--min-level`; las violaciones de la política siguen haciendo fallar la ejecución.
+
+En `--json`, el bloque `policy` (documentado en el [contrato JSON](/reference/json-contract)) lista cada excepción y cada violación como un finding con `id` estable (como `required-failing:HKS-01`), `severity`, `message`, un `fix` listo para pegar y un `docsUrl`. Es la única sección opcional que cambia el código de salida, y `policy.asOf` es la única fecha de un informe: el día con que se juzgó el vencimiento, no una marca de tiempo.
 
 ## Muestra tu madurez {#show-your-maturity}
 
@@ -447,37 +695,45 @@ estables; la CLI enlaza cada fallo a su entrada aquí.
 ### Context & Guides (20 pt)
 
 #### CTX-01 · Agent context file present — 4 pts {#ctx-01}
-An `AGENTS.md` (or `CLAUDE.md` / `GEMINI.md`) exists at the repository root.
+A project guide exists: root `AGENTS.md`, `AGENT.md`, `AGENTS.local.md`, `CLAUDE.md`, or `GEMINI.md`, or Claude
+Code instructions at `.claude/CLAUDE.md` or `.claude/AGENTS.md` (session-start
+memory — not scoped rules), or JetBrains Junie's legacy `.junie/guidelines.md`. Junie's `.junie/AGENTS.md` counts as a nested
+`AGENTS.md` rule (CTX-03..06), as it did before Junie was a supported tool.
 **Corrección:** create `AGENTS.md` answering: what is this project, how do I build
 and test it, what conventions hold, what must I never touch. Recipe in
 [capítulo 3](./guides-feedforward#writing-an-agents-md-that-works).
 
 #### CTX-02 · Context file is substantive — 3 pts {#ctx-02}
 ≥20 meaningful lines and ≥2 headings — a stub scores nothing.
+Only real Markdown headings count: `#` headings and setext headings (a line
+underlined with `===` or `---`). A `#` line inside a code block, an HTML
+comment or frontmatter does not.
 **Corrección:** cover layout, build & test commands, conventions, and no-go zones.
 Commands over descriptions; point to rules instead of pasting them.
 
 #### CTX-03 · Scoped rules in use — 4 pts {#ctx-03}
 At least one scoped rule file for any supported tool (e.g. `.cursor/rules/*.mdc`,
-`.windsurf/rules/*.md`, `.clinerules/*.md`, `.continue/rules/*.md`,
-`.github/instructions/*.instructions.md`, `.agents/rules/*`). Nested context
-files in subdirectories (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md` anywhere below
-the root) also count — they are directory-scoped rules in tools like Claude
-Code and Codex.
+`.windsurf/rules/*.md`, `.clinerules/*.md`, `.cline/rules/*.md`, `.devin/rules/*.md`, `.continue/rules/*.md`,
+`.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.rules`, `.agents/rules/*`, `.claude/rules/**/*.md`, `.junie/rules/*.md`, `.kilo/rules/*.md`, `.kiro/steering/*.md`, `.grok/rules/*.md`).
+Nested context files in code subdirectories (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`
+below the root, but not `.claude/CLAUDE.md` or `.claude/AGENTS.md`) also count —
+they are directory-scoped rules in tools like Claude Code and Codex.
 **Corrección:** start with one short always-on rule holding your non-negotiables,
 then add path-scoped rules per area (or nested context files per subtree).
 
 #### CTX-04 · Rules have valid frontmatter — 3 pts {#ctx-04}
 Every rule declares activation metadata (`description`, `globs`/`trigger`/`paths`/`applyTo`, or `alwaysApply`).
-Rules a tool auto-loads without metadata — `.continue/rules/*` and nested
-context files — pass by construction.
+Rules a tool auto-loads without metadata — `.continue/rules/*`, `.cline/rules/*`, `.clinerules/*`, `.rules`, `.github/copilot-instructions.md`, `.junie/rules/*`, `.kilo/rules/*`, `.kiro/steering/*`, `.grok/rules/*`, `.claude/rules/*`
+(optional `paths` only), and nested context files — pass by construction.
 **Corrección:** add the frontmatter block; without it the agent can't decide when the
 rule applies.
 
 #### CTX-05 · Rules are scoped — 2 pts {#ctx-05}
 Not every rule is blanket always-on. Nested context files count as scoped —
-they apply only to their subtree.
-**Corrección:** scope rules to paths (`globs:`, `trigger:` glob, `paths:`, `applyTo:`)
+they apply only to their subtree. Claude Code `.claude/rules/*.md` without
+`paths` frontmatter is always-on; omit `paths` on only one rule, or scope
+with `paths:`.
+**Corrección:** scope rules to paths (`globs:`, `trigger:` glob, `paths:`, `applyTo:`, Kiro `inclusion: fileMatch`)
 so they load only when relevant — every always-on rule taxes every request's context.
 
 #### CTX-06 · No bloated rules — 2 pts {#ctx-06}
@@ -495,7 +751,7 @@ The deprecated single-file format is absent (or modern scoped rules also exist).
 ### Skills & Commands (17 pts)
 
 #### SKL-01 · At least one skill — 4 pts {#skl-01}
-A `SKILL.md` under `.cursor/skills/<name>/`, `.claude/skills/<name>/`, or `.agents/skills/<name>/`.
+A `SKILL.md` under `.cursor/skills/<name>/`, `.claude/skills/<name>/`, `.commandcode/skills/**/`, `.agents/skills/<name>/`, `.cline/skills/<name>/`, `.clinerules/skills/<name>/`, `.devin/skills/<name>/`, `.junie/skills/<name>/`, `.kilo/skills/<name>/`, `.kiro/skills/<name>/`, `.grok/skills/<name>/`, `.gemini/skills/<name>/`, `.github/skills/<name>/`, `.opencode/skills/<name>/`, or — when the scan root is a Claude Code or Cursor plugin repository — under default plugin `skills/<name>/` (manifest at `.claude-plugin/plugin.json` or `.cursor-plugin/plugin.json` at the scan root).
 **Corrección:** package your most repeated procedure (deploy, release, migration)
 as a skill — [capítulo 3](./guides-feedforward#skills-the-procedural-layer).
 
@@ -506,7 +762,7 @@ alone; without them the skill is invisible.
 
 #### SKL-03 · Explicit workflows/commands defined — 3 pts {#skl-03}
 Command or workflow files (`.cursor/commands/`, `.windsurf/workflows/`,
-`.claude/commands/`, `.continue/prompts/`, `.zed/commands/`, `.agents/workflows/`).
+`.claude/commands/`, `.commandcode/commands/**/*.md`, `.continue/prompts/`, `.zed/commands/`, `.agents/workflows/`, `.github/prompts/`, `.opencode/commands/`, `.devin/workflows/`, `.cline/workflows/`, `.clinerules/workflows/`, `.gemini/commands/`, `.junie/commands/`, `.kilo/commands/`, `.kiro/workflows/`, or plugin `commands/` at the scan root).
 **Corrección:** encode workflows you trigger deliberately (`/review`, `/release`)
 as command/workflow files.
 
@@ -516,14 +772,14 @@ Descriptions ≥40 characters.
 to deploy or release; covers tagging, pipeline, rollback, smoke tests."
 
 #### AGT-01 · Custom subagent defined — 3 pts {#agt-01}
-A subagent file under `.cursor/agents/`, `.claude/agents/`, or `.opencode/agents/`.
+A delegable subagent file under `.cursor/agents/`, `.claude/agents/`, `.opencode/agents/`, `.devin/agents/`, `.codex/agents/*.toml`, `.gemini/agents/`, `.junie/agents/`, `.kilo/agents/`, `.kiro/agents/`, or plugin `agents/` at the scan root. Copilot custom agents identify the tool but are not counted as subagents.
 **Corrección:** package a purpose-built subagent for a job the primary agent should
 delegate (planning, review, release) — see
 [Subagents](./cursor-harness-surface#subagents-purpose-built-delegates)
 en el capítulo 2.
 
 #### AGT-02 · Subagents declare name and description — 2 pts {#agt-02}
-Frontmatter with `name:` and `description:` on every subagent definition.
+`name` and `description` on every subagent definition: frontmatter in Markdown agents, top-level keys in Codex `.codex/agents/*.toml` agents.
 **Corrección:** the parent agent decides whether to delegate from these two fields
 alone; without them the subagent is never invoked.
 
@@ -532,14 +788,28 @@ alone; without them the subagent is never invoked.
 Los artefactos del harness se reconocen tanto desde la raíz del repositorio por su ruta canónica
 como cuando el propio directorio de la herramienta es la raíz del scan. Por ejemplo, al escanear
 `.claude`, las rutas físicas `settings.json`, `hooks/`, `skills/` y `agents/` se reconocen como
-sus equivalentes `.claude/...`. Las raíces genéricas con otro nombre no reciben este tratamiento.
+sus equivalentes `.claude/...`; al escanear `.devin`, también se reconocen `hooks.v1.json`,
+`config.json` (clave `hooks`), `hooks/` y `skills/`. Escanear la raíz de un repositorio plugin
+(`.claude-plugin/plugin.json` o `.cursor-plugin/plugin.json` en la raíz del scan) reconoce
+`skills/`, `commands/`, `agents/` y `hooks/hooks.json` default como equivalentes canónicos de la
+herramienta. Los manifiestos plugin anidados en otras rutas no activan este alias. Las raíces genéricas con otro nombre no reciben este tratamiento.
 La evidencia siempre usa la ruta física que se leyó.
 
+**Antigravity, Cline y OpenCode.** El `.agents/hooks.json` de Antigravity es un mapa de hooks
+con nombre; se suman los eventos de cada hook habilitado, `PreToolUse` cuenta como gate (HKS-03) y
+`PostToolUse` o `Stop` como feedback (HKS-04). Los hooks con `"enabled": false` no registran nada.
+Los hooks de Cline son un script por evento en `.cline/hooks/` o `.clinerules/hooks/`, con el nombre
+del evento (`PreToolUse`, o `PreToolUse.ps1` en Windows); `PreToolUse` es gate, `PostToolUse` o
+`TaskComplete` es feedback, y los demás archivos de la carpeta se ignoran. No se verifica el bit de
+ejecución. Los plugins de OpenCode en `.opencode/plugins/*.{ts,js}` son código: identifican OpenCode,
+pero no cuentan para esta dimensión.
+
 #### HKS-01 · Hooks configuration present and valid JSON — 4 pts {#hks-01}
-`.cursor/hooks.json` o `.claude/settings.json` (clave `hooks`) existe, se parsea como JSON y
-contiene un objeto de hooks. Cuando existen varias configuraciones, gana una válida y no vacía;
-la profundidad de la raíz nativa, la cantidad de eventos y la ruta léxica son los desempates
-deterministas.
+`.cursor/hooks.json`, `.claude/settings.json` (clave `hooks`), `.github/hooks/*.json`, `.gemini/settings.json` (clave `hooks`), `.agents/hooks.json` (Antigravity), `.kiro/hooks/*.json`, `.cline/hooks/<Event>` / `.clinerules/hooks/<Event>`, `.codex/hooks.json` o `[[hooks.*]]` inline en `.codex/config.toml`, plugin `hooks/hooks.json` en la raíz del
+scan, `.devin/hooks.v1.json` (mapa
+standalone de eventos) o `.devin/config.json` (clave `hooks`) existe y se parsea como JSON. Cuando existen varias configuraciones,
+gana una válida y no vacía; la profundidad de la raíz nativa, la cobertura de gate y feedback (un gate cuenta más que feedback), que los scripts de hooks existan,
+la cantidad de eventos y la ruta léxica son los desempates deterministas. `.devin/config.local.json` (gitignored) no se escanea.
 **Corrección:** crea la configuración de hooks y amplíala con las recetas del
 [capítulo 5](./guardrails-and-safety#gate-hooks).
 
@@ -553,49 +823,68 @@ obligatorios. El catálogo incluye los 31 eventos documentados de Claude Code: `
 `PermissionDenied`, `Notification`, `SubagentStart`, `SubagentStop`, `TaskCreated`,
 `TaskCompleted`, `Stop`, `StopFailure`, `TeammateIdle`, `ConfigChange`, `CwdChanged`,
 `DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`, `PreCompact`, `PostCompact`,
-`SessionEnd`, `Elicitation` y `ElicitationResult`.
+`SessionEnd`, `Elicitation` y `ElicitationResult`. El mapa standalone de Devin documenta
+`PreToolUse`, `PostToolUse`, `PermissionRequest`, `UserPromptSubmit`, `Stop`, `PostCompaction`,
+`SessionStart` y `SessionEnd` (no requiere campo `version`).
 **Compatibilidad futura:** un evento desconocido pero estructuralmente válido conserva los puntos
 y emite el warning `unknown-hook-event`. Los eventos vacíos o mal formados siguen reprobando.
 
-#### HKS-03 · Gate hook guards risky operations — 4 pts {#hks-03}
+#### HKS-03 · Risky operations are gated — 4 pts {#hks-03}
 A gate hook registered (Cursor: `beforeShellExecution`, `beforeMCPExecution`,
-`preToolUse`, or `beforeReadFile`; Claude Code: `PreToolUse`).
+`preToolUse`, or `beforeReadFile`; Claude Code, Codex o Devin: `PreToolUse` o `PermissionRequest`; Copilot: `preToolUse` o `permissionRequest`; Antigravity, Cline: `PreToolUse`; Gemini CLI: `BeforeTool`; Kiro: `PreToolUse` o `PermissionRequest`).
+O un guardrail declarativo commiteado, que la herramienta aplica sin ejecutar código del repositorio: `.claude/settings.json` (`permissions.deny`, `permissions.ask` or `sandbox.enabled: true`), `.codex/rules/*.rules` (`prefix_rule` with `decision = "forbidden"` or `"prompt"`), `opencode.json(c)` (`ask`/`deny` permission rules, global or per agent), `.kiro/settings/sandbox.json` (`"enabled": true`). Las reglas guardadas fuera del repositorio (`permissions.yaml` de Kiro, reglas de usuario de Grok Build) no se leen.
 **Corrección:** gate de deny de comandos destructivos del capítulo 5 — rules en prosa son
 pedidos; gates son hechos.
 
 #### HKS-04 · Feedback hook observes output — 2 pts {#hks-04}
 A feedback hook registered (Cursor: `afterFileEdit`, `postToolUse`, …;
-Claude Code: `PostToolUse`).
+Claude Code/Codex: `PostToolUse`; Devin: `PostToolUse` o `Stop`; Copilot: `postToolUse`, `postToolUseFailure` o `agentStop`; Antigravity: `PostToolUse` o `Stop`; Cline: `PostToolUse` o `TaskComplete`; Gemini CLI: `AfterTool` o `AfterAgent`; Kiro: `PostToolUse`, `PostFileSave`, `Stop` o `SubagentStop`).
 **Corrección:** format-and-lint on edit gives the agent instant feedback inside the
 session.
 
-#### HKS-05 · Hook scripts committed — 2 pts {#hks-05}
-Cada ruta local del repositorio encontrada en el ejecutable, el comando de shell o una entrada de
-`args` resuelve a un archivo confirmado en el repositorio. Las rutas canónicas con prefijo del
-proyecto, como `${CLAUDE_PROJECT_DIR}/.claude/hooks/check.js`, también resuelven a la ruta física
-`hooks/check.js` cuando `.claude` es la raíz del scan. Los handlers válidos que no ejecutan
+#### HKS-05 · Hook scripts present — 2 pts {#hks-05}
+El scanner comprueba las rutas locales del repositorio encontradas en ejecutables, comandos de shell y entradas de `args`.
+No verifica si Git rastrea los archivos; los archivos no rastreados pueden pasar. Las rutas bajo
+`node_modules/.bin` están exentas de la comprobación de existencia. Las rutas canónicas con prefijo del proyecto, como
+`${CLAUDE_PROJECT_DIR}/.claude/hooks/check.js` y `${DEVIN_PROJECT_DIR}/.devin/hooks/check.py`,
+también resuelven a rutas físicas de hooks bajo raíces nativas de scan. Los comandos Devin con la forma
+`os.path.join(os.environ['DEVIN_PROJECT_DIR'], …)` se resuelven sin ejecutar Python. Los handlers válidos que no ejecutan
 comandos pasan sin scripts locales aplicables.
+Los prefijos de shell `NOMBRE=valor` y las opciones de salida reconocidas, como
+`--output`, no se tratan como scripts de entrada.
 **Corrección:** confirma cada script local referenciado; una sola ruta ausente reprueba HKS-05.
 
 ### Sensors & Feedback (20 pts)
 
 #### SNS-01 · Test runner configured — 6 pts {#sns-01}
-A real test script/config (vitest, jest, pytest, go test, cargo test…).
+A real test script/config (vitest, jest, pytest, go test, cargo test, rspec/minitest, dotnet test,
+`node --test` when a file loads `node:test`, phpunit.xml, pest.php, …) or a declared Composer test package
+(`phpunit/phpunit`, `pestphp/pest`, …).
+En proyectos Cargo con un `Cargo.toml` en la raíz, las funciones Rust marcadas con
+`#[test]` en `src/**/*.rs` cuentan como evidencia estática de pruebas. Pueden estar
+dentro de un módulo `#[cfg(test)`, pero `#[cfg(test)]` por sí solo no basta; los
+atributos en comentarios o cadenas de texto no cuentan. Esto no garantiza que Cargo
+descubra o ejecute una prueba.
+En Gradle Kotlin DSL, el escáner reconoce declaraciones explícitas de JUnit o Kotlin Test en `build.gradle.kts`.
 **Corrección:** wire up the runner with one obvious entry point and document it in
 AGENTS.md — tests are how the agent verifies its own work.
 
 #### SNS-02 · Linter configured — 5 pts {#sns-02}
-eslint/biome, ruff, golangci-lint, rubocop, or equivalent.
+eslint/biome, ruff, golangci-lint, rubocop, phpcs/rector, or equivalent.
+También cuenta un plugin Checkstyle, ktlint o detekt aplicado en `build.gradle.kts`.
 **Corrección:** every convention expressible as a lint rule stops needing prose.
 
 #### SNS-03 · Type checking in place — 4 pts {#sns-03}
-tsconfig (ideally `strict: true`), mypy/pyright, or a statically typed
-language.
+tsconfig (ideally `strict: true`), mypy/pyright/ty, phpstan/psalm, or a
+statically typed language.
+Un plugin aplicado de JVM o Android en un subproyecto de Gradle Kotlin también cuenta cuando `settings.gradle.kts` en la raíz incluye ese subproyecto mediante un `include(...)` literal.
 **Corrección:** the type checker is the only sensor that reviews every agent edit
 for free — [capítulo 4](./sensors-feedback#type-checking-the-free-sensor).
 
 #### SNS-04 · Formatter configured — 3 pts {#sns-04}
-prettier/biome, black/ruff-format, gofmt/rustfmt.
+prettier/biome/oxfmt, black/ruff-format, gofmt/rustfmt/dotnet format, rubocop, pint, or php-cs-fixer
+(including `laravel/pint` in `composer.json` when no config file exists).
+También cuenta el plugin Spotless aplicado en `build.gradle.kts`. Las comprobaciones de Gradle leen el proyecto raíz y los subproyectos declarados mediante `include(...)` literales, incluidos los directorios asignados mediante `projectDir = file("...")`. Las comprobaciones resuelven los alias `libs.plugins` y los alias de JUnit o Kotlin Test usados en `testImplementation(...)` a partir de `gradle/libs.versions.toml`.
 **Corrección:** formatting noise in diffs hides real mistakes from review.
 
 #### SNS-05 · Test files exist — 2 pts {#sns-05}
@@ -605,8 +894,13 @@ At least one actual test file in the tree.
 ### CI Feedback (14 pts)
 
 #### CI-01 · CI pipeline configured — 4 pts {#ci-01}
+También se detectan pipelines YAML de Buildkite a cualquier profundidad: `buildkite.yml`, `.buildkite/pipeline.yml` o `buildkite/pipeline.yml` (incluidas las variantes `.yaml`).
+
+También se detectan a cualquier profundidad: GitLab CI (`.gitlab-ci.yml` y los archivos `include:` en `.gitlab-ci/`), Azure Pipelines (`azure-pipelines.yml`), CircleCI (`.circleci/config.yml`), Jenkins (`Jenkinsfile`), Bitbucket Pipelines, Semaphore (`.semaphore/*.yml`), AppVeyor, Cirrus CI (`.cirrus.yml`), Codefresh, Travis, Woodpecker/Drone y Cloud Build. CI-02 y CI-03 leen solo las claves de comandos de cada proveedor, así que un repo en cualquiera de ellos obtiene los mismos puntos de CI que uno en GitHub Actions.
 Flujo de trabajo de GitHub Actions (o equivalente de GitLab/CircleCI/Jenkins),
-incluida una configuración de Google Cloud Build en `cloudbuild/`.
+incluida una configuración de Google Cloud Build en `cloudbuild/` o un `cloudbuild.yaml` en la raíz.
+También cuentan los archivos de Gitea Actions (`.gitea/workflows/`), Travis CI, Woodpecker
+y Drone (`.travis.yml`, `.woodpecker/*.yaml`, `.woodpecker.yaml`, `.drone.yml`).
 La detección se basa en el filesystem y funciona a cualquier profundidad por
 debajo de la raíz del scan. Por lo tanto, también cuentan los archivos de CI en
 proyectos anidados de un workspace. No verifica si el proveedor realmente
@@ -622,9 +916,12 @@ firing.
 left.
 
 #### CI-04 · Pre-commit checks installed — 3 pts {#ci-04}
-husky/lint-staged, `pre-commit`, or lefthook.
+husky/lint-staged, `pre-commit`, `.githooks/pre-commit` o lefthook. También se detectan archivos de configuración de pre-commit en las rutas descubiertas.
 **Corrección:** the earliest feedback a commit can get; catches what on-edit hooks
 missed before it enters history.
+Para un paquete Node.js en la raíz con un script `test`, el informe recomienda
+conectarlo al hook si es suficientemente rápido y nombra el gestor de paquetes cuando puede identificarlo.
+Para otras pilas mantiene la recomendación general.
 
 ### Hygiene & Safety (23 pts)
 
@@ -638,18 +935,27 @@ A `.env` pattern in .gitignore.
 guardrail in existence.
 
 #### HYG-03 · No unprotected .env files — 4 pts {#hyg-03}
-No real env files in the tree unless gitignored (templates are fine).
-**Corrección:** move secrets out; keep `.env.example` documenting required
-variables.
+No real env files in the tree unless gitignored and not tracked by git
+(templates are fine). A committed env file fails even when `.gitignore`
+matches it, because ignore rules don't untrack files, and so does any env
+file when the git index can't be read.
+**Corrección:** move secrets out (`git rm --cached` committed env files); keep
+`.env.example` documenting required variables.
 
 #### HYG-04 · MCP config free of credentials — 4 pts {#hyg-04}
-No credential signatures in MCP config (`.cursor/mcp.json`, `.mcp.json`,
-`.agents/mcp_config.json`).
+No credential signatures in MCP config (`.cursor/mcp.json`, `.mcp.json`, `.agents/mcp_config.json`, `.continue/mcpServers/`, `.vscode/mcp.json`, `opencode.json[c]`, `.codex/config.toml`, `.gemini/settings.json`, `.junie/mcp/mcp.json`, `kilo.jsonc`, `.kiro/settings/mcp.json`, `.grok/config.toml` o config MCP de Devin).
 **Corrección:** use `${ENV_VAR}` interpolation — an inlined key in MCP config is a
 secret published to every clone.
 
 #### HYG-05 · License present — 2 pts {#hyg-05}
-**Corrección:** add a LICENSE; required for open-source use and plugin marketplaces.
+Archivo `LICENSE`, `LICENSE.md`, `LICENSE.txt` o `COPYING` en la raíz.
+También cuentan variantes como `LICENSE-MIT`, `LICENCE` y `UNLICENSE`.
+**No aplica** cuando ese archivo no existe y el `license` del `composer.json`
+o `package.json` de la raíz es `proprietary` o `UNLICENSED` (declaración de
+código cerrado). El check sale del numerador y del denominador.
+`"private": true` y `publish = false` en Cargo no hacen esto. Un archivo
+ausente junto a un SPDX como `MIT` sigue fallando.
+**Corrección:** añade un LICENSE; requerido para uso open-source y marketplaces de plugins.
 
 #### HYG-06 · No secrets in harness files — 2 pts {#hyg-06}
 AGENTS.md, rules, and hooks config are clean of token signatures.
@@ -657,17 +963,25 @@ AGENTS.md, rules, and hooks config are clean of token signatures.
 there is exfiltrated by design.
 
 #### HYG-07 · Lockfile committed — 3 pts {#hyg-07}
-package-lock.json, uv.lock, Cargo.lock, go.sum, or equivalent.
+package-lock.json, uv.lock, Cargo.lock, go.sum, pdm.lock, pylock.toml, or
+equivalent. npm-shrinkwrap.json also counts, but npm v12 no longer reads it,
+so it only locks installs on npm 11 and earlier.
 **Corrección:** reproducible installs mean your sensors test the same dependency
 tree everywhere.
 
 #### HYG-08 · MCP config uses env interpolation for credentials — 3 pts {#hyg-08}
-An MCP config file is valid, and any credential-shaped field (token, key,
-secret, password…) uses `${ENV_VAR}` interpolation rather than a literal.
-The positive complement to HYG-04 — a repo with no MCP setup earns nothing
-here, same as any other bonus check.
-**Corrección:** reference secrets as `"${VAR_NAME}"` and document required
-variables in `.env.example`.
+Cuando existe config MCP (`.cursor/mcp.json`, `.mcp.json`, `.agents/mcp_config.json`, Continue YAML, OpenCode JSONC o Codex TOML), es válida, y cualquier campo con forma de
+credencial (token, key, secret, password…) referencia una variable de entorno
+o un secreto en lugar de un literal. Vale la sintaxis documentada de cada
+cliente: `${VAR}`, `${VAR:-}`, `${env:VAR}`, `${input:id}`, `{env:VAR}`, <code v-pre>${{ secrets.NAME }}</code>, y las claves
+`*_env_var` y las tablas `env_http_headers` de Codex, que nombran una variable. El complemento positivo de HYG-04.
+Un fallback no vacío como `${VAR:-valor}` falla, porque el fallback es un
+literal commiteado en el repositorio.
+**No aplica** cuando el repositorio no tiene config MCP. No usar MCP no es
+una interpolación faltante, así que el check sale del numerador y del
+denominador. Añadir una config después vuelve a hacer aplicable el check.
+**Corrección:** referencia secretos como `"${VAR_NAME}"` y documenta las
+variables requeridas en `.env.example`.
 
 ## Plan de mejora práctico
 

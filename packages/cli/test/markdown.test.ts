@@ -27,6 +27,7 @@ function makeCheck(overrides: Partial<CheckResult> = {}): CheckResult {
     remediation: 'Create an AGENTS.md.',
     docsUrl: 'https://paladini.github.io/harness-score/guide/measure-and-improve#ctx-01',
     severity: 'error',
+    applicable: true,
     ...overrides,
   };
 }
@@ -145,8 +146,9 @@ describe('renderMarkdown', () => {
   });
 
   test('shows detected harnesses with display names, only when non-empty', () => {
-    const detected = renderMarkdown(makeReport({ detectedHarnesses: ['cursor', 'claude-code'] }));
-    expect(detected).toContain('**Detected harnesses:** Cursor, Claude Code');
+    const detected = renderMarkdown(makeReport({ detectedHarnesses: ['cursor', 'claude-code', 'devin'] }));
+    expect(detected).toContain('**Detected harnesses:** Cursor / Grok Build, Claude Code, Devin Local');
+    expect(detected).toContain('shared paths can match multiple tools. Active use is not verified.');
 
     expect(renderMarkdown(makeReport({ detectedHarnesses: [] }))).not.toContain('Detected harnesses');
   });
@@ -239,6 +241,13 @@ describe('renderMarkdown', () => {
     expect(renderMarkdown(makeReport())).not.toContain('**Preset:**');
   });
 
+  test('shows configured scan paths and warns when the baseline used another list', () => {
+    const report = makeReport({ scan: { includePaths: ['build/ci'] } });
+    expect(renderMarkdown(report)).toContain('**Scan include paths:** build/ci');
+    const out = renderMarkdown(report, makeDiff({ scanIncludePathsChanged: true }));
+    expect(out).toContain('Baseline used different scan.includePaths');
+  });
+
   test('an off-severity check gets a distinct status glyph, not ✅/❌', () => {
     const out = renderMarkdown(
       makeReport({ checks: [makeCheck({ id: 'HKS-01', passed: false, severity: 'off' })] }),
@@ -271,6 +280,24 @@ describe('renderMarkdown', () => {
     for (const d of DIMENSIONS.slice(1)) {
       expect(out).not.toContain(`| ${d.title} | 0% | 0% |`);
     }
+  });
+
+  test('not-applicable checks are omitted from recommended improvements', () => {
+    const out = renderMarkdown(
+      makeReport({
+        checks: [
+          makeCheck({
+            id: 'HYG-08',
+            applicable: false,
+            evidence: 'No MCP config is in use; HYG-08 does not apply.',
+          }),
+        ],
+      }),
+    );
+    expect(out).toContain('| N/A |');
+    expect(out).toContain('## Not applicable');
+    expect(out).toContain('HYG-08 does not apply');
+    expect(out).not.toContain('## Recommended improvements');
   });
 
   test('diff falls back to "No change since baseline." when nothing changed', () => {

@@ -1,7 +1,8 @@
 {
   "name": "harness-score",
-  "version": "1.6.5",
-  "description": "Deterministic AI coding harness-maturity scanner for AI-assisted repositories (Cursor-flagship, expanding to other AI-first dev tools). Zero LLM calls, zero network, zero runtime dependencies.",
+  "version": "1.22.0",
+  "description": "Deterministic AI coding harness-maturity scanner for AI-assisted repositories (12 AI coding tools natively, including Claude Code, Cursor / Grok Build, GitHub Copilot, Codex, Gemini CLI and Kiro, plus any tool that reads AGENTS.md). Zero LLM calls, zero network, zero runtime dependencies.",
+  "mcpName": "io.github.paladini/harness-score",
   "type": "module",
   "bin": {
     "harness-score": "dist/cli.js"
@@ -12,15 +13,17 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./schemas/*": "./schemas/*"
   },
   "files": [
     "dist",
+    "schemas",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && node web/build.mjs dist/org-engine.js --node",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "typecheck:consumer": "tsc -p test/types/tsconfig.json",
     "check:types": "attw --pack . --profile esm-only",
@@ -33,6 +36,17 @@
     "cursor",
     "harness-engineering",
     "ai-assisted-development",
+    "ai-agents",
+    "coding-agents",
+    "agents-md",
+    "claude-code",
+    "codex",
+    "github-copilot",
+    "gemini-cli",
+    "kiro",
+    "grok",
+    "cline",
+    "opencode",
     "agents",
     "guardrails",
     "maturity-model",
@@ -51,11 +65,12 @@
     "node": ">=18"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
-    "@types/node": "^26.1.1",
-    "@vitest/coverage-v8": "^3.0.0",
-    "tsup": "^8.5.1",
-    "typescript": "^5.6.0",
-    "vitest": "^3.0.0"
+    "@arethetypeswrong/cli": "^0.18.6",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@types/node": "^18.19.0",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@vitest/coverage-v8": "^5.1.2",
+    "ajv": "^8.20.0",
+    "vitest": "^5.0.4"
   }
 }

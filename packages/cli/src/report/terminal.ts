@@ -1,7 +1,17 @@
 import type { ReportDiff } from '../diff.js';
 import { toolDisplayName } from '../harness/registry.js';
-import type { Report } from '../types.js';
-import { formatIncompleteReason, reportScopeIsComplete, reportVerdict } from '../verdict.js';
+import { describePolicy } from '../policy.js';
+import { label, referenceOverview } from '../references/format.js';
+import { checkIsScored } from '../score.js';
+import type { CheckResult, ConflictReport, ReferenceReport, Report } from '../types.js';
+import {
+  formatEnforcement,
+  formatIncompleteReason,
+  reportScopeIsComplete,
+  reportVerdict,
+} from '../verdict.js';
+import { renderVerifySection } from '../verify/render.js';
+import { renderPackagesTerminal } from './packages.js';
 
 const useColor = process.stdout.isTTY === true && process.env.NO_COLOR === undefined;
 
@@ -48,6 +58,13 @@ function renderDiffSection(diff: ReportDiff): string[] {
       ),
     );
   }
+  if (diff.scanIncludePathsChanged) {
+    lines.push(
+      yellow(
+        `  ${WARN} Baseline used different scan.includePaths or scan.exclude ${MIDDOT} score deltas may reflect visibility of additional repository paths.`,
+      ),
+    );
+  }
   lines.push(
     `    Level: L${diff.level.before} ${MIDDOT} ${diff.level.beforeName} ${ARROW} ` +
       `L${diff.level.after} ${MIDDOT} ${diff.level.afterName} (${signed(diff.level.delta)})`,
@@ -63,13 +80,27 @@ function renderDiffSection(diff: ReportDiff): string[] {
   }
   const gained = diff.checksChanged.filter((c) => c.change === 'newly-passing');
   const lost = diff.checksChanged.filter((c) => c.change === 'newly-failing');
+  const becameApplicable = diff.checksChanged.filter((c) => c.change === 'became-applicable');
+  const becameNotApplicable = diff.checksChanged.filter((c) => c.change === 'became-not-applicable');
   if (gained.length > 0) {
     lines.push(`    ${green('Newly passing:')} ${gained.map((c) => c.id).join(', ')}`);
   }
   if (lost.length > 0) {
     lines.push(`    ${red('Newly failing:')} ${lost.map((c) => c.id).join(', ')}`);
   }
-  if (gained.length === 0 && lost.length === 0 && diff.dimensions.every((d) => d.delta === 0)) {
+  if (becameApplicable.length > 0) {
+    lines.push(`    ${dim('Now applicable:')} ${becameApplicable.map((c) => c.id).join(', ')}`);
+  }
+  if (becameNotApplicable.length > 0) {
+    lines.push(`    ${dim('Now not applicable:')} ${becameNotApplicable.map((c) => c.id).join(', ')}`);
+  }
+  if (
+    gained.length === 0 &&
+    lost.length === 0 &&
+    becameApplicable.length === 0 &&
+    becameNotApplicable.length === 0 &&
+    diff.dimensions.every((d) => d.delta === 0)
+  ) {
     lines.push(dim('    No change.'));
   }
   lines.push('');
@@ -94,10 +125,83 @@ function renderIncompleteReasons(report: Report, scope: 'maturity' | 'effective'
   );
 }
 
+function notApplicableChecks(checks: CheckResult[]): CheckResult[] {
+  return checks.filter((check) => check.applicable === false && check.severity !== 'off');
+}
+
 function formatScopes(scopes: string[]): string {
   return scopes.join(', ');
 }
 
+function renderConflictsSection(conflicts: ConflictReport): string[] {
+  const lines = [bold('  Instruction conflicts') + dim(' (informational, not part of the score)')];
+  lines.push(`  ${conflicts.summary.documentsCompared} always-on instruction file(s) compared`);
+  if (conflicts.findings.length === 0) {
+    lines.push(`   ${green('\u2713')} no contradictions found`);
+  }
+  for (const finding of conflicts.findings) {
+    lines.push(`   ${red(CROSS)} ${bold(finding.subject)}: ${finding.message}`);
+    for (const s of finding.sides) {
+      lines.push(`       ${dim(MIDDOT)} ${s.file}:${s.line}:${s.column} ${dim(s.text)}`);
+    }
+  }
+  lines.push('');
+  return lines;
+}
+
+function renderReferencesSection(references: ReferenceReport): string[] {
+  const overview = referenceOverview(references);
+  const lines = [bold('  References') + dim(' (informational, not part of the score)')];
+  lines.push(`  ${overview.documents}`);
+  lines.push(`  ${overview.states}`);
+  if (overview.incomplete) {
+    lines.push(yellow(`  ${WARN} the scan was incomplete, so a missing target may not be a defect`));
+  }
+  if (overview.inconsistent.length > 0) {
+    lines.push(bold('  Inconsistent:'));
+    for (const item of overview.inconsistent) {
+      lines.push(`   ${red(CROSS)} ${bold(item.location)} ${item.text} ${dim(`${ARROW} ${item.evidence}`)}`);
+    }
+    if (overview.hidden > 0) {
+      lines.push(dim(`   ${MIDDOT} and ${overview.hidden} more (use --json for the full list)`));
+    }
+  }
+  if (overview.other.length > 0) {
+    lines.push(bold('  Other outcomes:'));
+    for (const item of overview.other) {
+      lines.push(`   ${dim(MIDDOT)} ${label(item.state)} / ${item.reason}: ${item.count}`);
+    }
+  }
+  const npmScripts = references.npmScripts ?? [];
+  if (npmScripts.length > 0) {
+    lines.push(bold('  npm script mentions (root package.json only; working directory not checked):'));
+    for (const item of npmScripts.slice(0, 10)) {
+      const location = `${item.sourceArtifact}:${item.position.line}:${item.position.column}`;
+      lines.push(
+        `   ${dim(MIDDOT)} ${bold(location)} npm run ${item.script} ${dim(`${ARROW} ${item.evidence}`)}`,
+      );
+    }
+    if (npmScripts.length > 10) {
+      lines.push(dim(`   ${MIDDOT} and ${npmScripts.length - 10} more (use --json for the full list)`));
+    }
+  }
+  if (overview.ambiguous.length > 0) {
+    lines.push(bold('  Ambiguous (review; these may be examples):'));
+    for (const item of overview.ambiguous) {
+      lines.push(`   ${dim(MIDDOT)} ${bold(item.location)} ${item.text} ${dim(`${ARROW} ${item.evidence}`)}`);
+    }
+    if (overview.ambiguousHidden > 0) {
+      lines.push(dim(`   ${MIDDOT} and ${overview.ambiguousHidden} more (use --json for the full list)`));
+    }
+  }
+  const [heading, ...details] = overview.specifications;
+  lines.push(`  ${bold(heading!)}`);
+  for (const detail of details) lines.push(`   ${dim(MIDDOT)} ${detail}`);
+  lines.push('');
+  return lines;
+}
+
+/** Render a report and optional comparison for a terminal. */
 export function renderTerminal(report: Report, diff?: ReportDiff | null): string {
   const lines: string[] = [];
   const levelPaint = LEVEL_COLOR[report.level.index] ?? red;
@@ -157,15 +261,43 @@ export function renderTerminal(report: Report, diff?: ReportDiff | null): string
   if (report.gate === 'effective' && effectiveDiffers(report)) {
     lines.push(dim('  Gate: effective (--min-level uses the effective score)'));
   }
+  const enforcement = formatEnforcement(report.enforcement);
+  if (enforcement) lines.push(yellow(`  Minimum level: ${enforcement}`));
   const detected = report.detectedHarnesses ?? [];
   if (detected.length > 0) {
     lines.push(dim(`  Detected: ${detected.map(toolDisplayName).join(', ')}`));
+    lines.push(
+      dim(
+        '  Based on recognized artifact paths; shared paths can match multiple tools. Active use is not verified.',
+      ),
+    );
   }
   if (report.preset.resolved.length > 0) {
     const extendsLabel = report.preset.extends.length > 0 ? report.preset.extends.join(', ') : 'local rules';
     const offIds = report.preset.resolved.filter((r) => r.severity === 'off').map((r) => r.id);
     const offText = offIds.length > 0 ? ` ${MIDDOT} ${offIds.join(', ')} ${ARROW} off` : '';
-    lines.push(dim(`  Preset: ${extendsLabel}${offText}`));
+    const warnIds = report.preset.resolved.filter((r) => r.severity === 'warn').map((r) => r.id);
+    const warnText =
+      warnIds.length > 0 ? ` ${MIDDOT} ${warnIds.join(', ')} ${ARROW} warn (scored, advisory)` : '';
+    lines.push(dim(`  Preset: ${extendsLabel}${offText}${warnText}`));
+  }
+  if (report.policy) {
+    const { heading, lines: details } = describePolicy(report.policy);
+    lines.push(report.policy.passed ? dim(`  ${heading}`) : red(`  ${heading}`));
+    for (const detail of details) lines.push(dim(`    ${detail}`));
+  }
+  const includePaths = report.scan?.includePaths ?? [];
+  if (includePaths.length > 0) lines.push(dim(`  Scan include paths: ${includePaths.join(', ')}`));
+  if (report.scan?.exclude) {
+    const { paths, changedChecks } = report.scan.exclude;
+    lines.push(dim(`  Scan excluded paths: ${paths.join(', ')}`));
+    lines.push(
+      dim(
+        changedChecks.length > 0
+          ? `  Excluded paths changed: ${changedChecks.map((c) => `${c.id} (${c.without} ${ARROW} ${c.with})`).join(', ')}`
+          : '  Excluded paths changed no check result.',
+      ),
+    );
   }
   lines.push('');
   if (diff) {
@@ -184,7 +316,8 @@ export function renderTerminal(report: Report, diff?: ReportDiff | null): string
   }
   lines.push('');
 
-  const failed = report.checks.filter((c) => !c.passed && c.severity !== 'off');
+  const failed = report.checks.filter((c) => !c.passed && checkIsScored(c));
+  const notApplicable = notApplicableChecks(report.checks);
   if (failed.length === 0) {
     lines.push(
       maturityComplete
@@ -194,10 +327,21 @@ export function renderTerminal(report: Report, diff?: ReportDiff | null): string
   } else {
     lines.push(bold(`  ${maturityComplete ? '' : 'Provisional '}Improvements (${failed.length}):`));
     for (const check of failed) {
-      lines.push(`   ${red(CROSS)} ${bold(check.id)} ${check.title} ${dim(`(+${check.points} pts)`)}`);
+      const advisory = check.severity === 'warn' ? ` ${yellow('warn')}` : '';
+      lines.push(
+        `   ${red(CROSS)} ${bold(check.id)} ${check.title} ${dim(`(+${check.points} pts)`)}${advisory}`,
+      );
       lines.push(`     ${check.remediation}`);
       lines.push(`     ${dim(check.evidence)}`);
       lines.push(`     ${cyan(check.docsUrl)}`);
+    }
+  }
+  if (notApplicable.length > 0) {
+    lines.push('');
+    lines.push(dim(`  Not applicable (${notApplicable.length}):`));
+    for (const check of notApplicable) {
+      lines.push(`   ${dim(MIDDOT)} ${bold(check.id)} ${check.title}`);
+      lines.push(`     ${dim(check.evidence)}`);
     }
   }
   const warningKeys = new Set<string>();
@@ -227,5 +371,9 @@ export function renderTerminal(report: Report, diff?: ReportDiff | null): string
     }
     lines.push('');
   }
+  if (report.references) lines.push(...renderReferencesSection(report.references));
+  if (report.conflicts) lines.push(...renderConflictsSection(report.conflicts));
+  if (report.verify) lines.push(...renderVerifySection(report.verify));
+  if (report.packages) lines.push(...renderPackagesTerminal(report.packages));
   return lines.join('\n');
 }

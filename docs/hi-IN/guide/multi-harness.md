@@ -1,6 +1,10 @@
 # Multi-Harness Support
 
-**v0.4.0** से Harness Score आपके AI coding harness की परिपक्वता **किसी भी tool** पर मापता है — केवल Cursor पर नहीं। चाहे Cursor, Claude Code, Windsurf, Cline, Continue, Codex, या कोई और AI-first IDE या editor उपयोग करें, वही 108-point scoring model लागू होता है।
+**v0.4.0** से Harness Score आपके AI coding harness की परिपक्वता कई tools पर मापता है, केवल Cursor पर नहीं। यह **15 tools** का native config पढ़ता है: Claude Code, Cursor / Grok Build, GitHub Copilot, Codex, Devin Local (legacy Windsurf files सहित), Cline, Continue, OpenCode, Antigravity, Gemini CLI, JetBrains Junie, Kilo Code, Kiro और Zed। `AGENTS.md` जैसी shared files पढ़ने वाला कोई भी दूसरा tool tool-agnostic checks का लाभ उठाता है। वही 108-point scoring model सब पर लागू होता है, लेकिन coverage हर tool में अलग है: नीचे दी गई support matrix दिखाती है कि हर tool को क्या मिलता है।
+
+::: info 2026-12-16 तक tool के नाम
+Cursor का नाम 2026-11-30 को **Grok Build** हो गया, और इसका desktop app अब भी `.cursor/` पढ़ता है। Windsurf 2026-06-02 को **Devin Desktop** बन गया (legacy Cascade 2026-07-01 तक चला), इसलिए `.windsurf/` files Devin Local के साथ legacy के रूप में दिखाई गई हैं।
+:::
 
 ## Multi-harness support क्यों मायने रखता है
 
@@ -12,30 +16,43 @@ Harness Score इसे स्पष्ट करता है: एक बार
 
 Scanner tool-specific artifacts के लिए **OR semantics** उपयोग करता है। हर check पूछता है "क्या *कोई* recognized tool यह provide करता है?" — "क्या Cursor provide करता है?" नहीं। उदाहरण:
 
-- `.cursor/rules/*.mdc` **या** `.windsurf/rules/*.md` **या** `.clinerules/*.md` **या** nested `CLAUDE.md` → **rules** में गिनता है
-- `.cursor/hooks.json` **या** `hooks` section वाला `.claude/settings.json` → **hooks** में गिनता है
-- `.cursor/skills/<name>/SKILL.md` **या** `.claude/skills/<name>/SKILL.md` → **skills** में गिनता है
-- `.cursor/agents/*.md` **या** `.claude/agents/*.md` **या** `.opencode/agents/*.md` → **subagents** में गिनता है
-- root `AGENTS.md` **या** `CLAUDE.md` **या** `GEMINI.md` → **context guides** में गिनता है
+- `.cursor/rules/*.mdc` **या** `.junie/rules/*.md` **या** `.kilo/rules/*.md` **या** `.kiro/steering/*.md` **या** `.grok/rules/*.md` **या** `.windsurf/rules/*.md` **या** `.clinerules/*.md` **या** `.claude/rules/**/*.md` **या** code subdirectory में nested `AGENTS.md` / `CLAUDE.md` → **rules** में गिनता है
+- `.cursor/hooks.json` **या** `.gemini/settings.json` (`hooks`) **या** `.kiro/hooks/*.json` **या** `.github/hooks/*.json` **या** `.codex/hooks.json` **या** `hooks` section वाला `.claude/settings.json` **या** `.devin/hooks.v1.json` **या** `hooks` section वाला `.devin/config.json` **या** `.agents/hooks.json` (Antigravity) **या** Cline की `hooks/` scripts → **hooks** में गिनता है
+- `.cursor/skills/<name>/SKILL.md` **या** `.gemini/skills/<name>/SKILL.md` **या** `.junie/skills/<name>/SKILL.md` **या** `.kilo/skills/<name>/SKILL.md` **या** `.kiro/skills/<name>/SKILL.md` **या** `.github/skills/<name>/SKILL.md` **या** `.agents/skills/<name>/SKILL.md` **या** `.claude/skills/<name>/SKILL.md` **या** `.devin/skills/<name>/SKILL.md` → **skills** में गिनता है
+- `.cursor/agents/*.md` **या** `.gemini/agents/*.md` **या** `.junie/agents/*.md` **या** `.kilo/agents/*.md` **या** `.kiro/agents/*.md` **या** `.claude/agents/*.md` **या** `.opencode/agents/*.md` **या** `.codex/agents/*.toml` → **subagents** में गिनता है
+- root `AGENTS.md` **या** `CLAUDE.md` **या** `GEMINI.md` **या** `.claude/CLAUDE.md` **या** `.claude/AGENTS.md` **या** `.junie/guidelines.md` → **context guides** में गिनता है
 
-सब configure करना ज़रूरी नहीं — एक काफी है। v0.5.0 से दूसरा tool जोड़ने से score कभी *कम* नहीं होता: कई hooks config होने पर सबसे अधिक registered events वाला जीतता है।
+सब configure करना ज़रूरी नहीं — एक काफी है। v0.5.0 से दूसरा tool जोड़ने से score कभी *कम* नहीं होता: कई hooks config होने पर gate और feedback hook दोनों cover करने वाला सबसे नज़दीकी config जीतता है (सिर्फ़ gate, सिर्फ़ feedback से ऊपर), फिर वह जिसकी सभी hook scripts मौजूद हैं, फिर सबसे अधिक registered events वाला।
 
 ## समर्थित tools
 
 Harness Score ये artifacts पहचानता है (exact patterns scanner के harness registry में — [`registry.ts`](https://github.com/paladini/harness-score/blob/main/packages/cli/src/harness/registry.ts)):
 
-| Tool | Rules | Skills | Commands / workflows | Subagents | Hooks | MCP |
-|---|---|---|---|---|---|---|
-| **Cursor** | `.cursor/rules/*.mdc` | `.cursor/skills/*/SKILL.md` | `.cursor/commands/*.md` | `.cursor/agents/*.md` | `.cursor/hooks.json` | `.cursor/mcp.json` |
-| **Claude Code** | nested `CLAUDE.md` files | `.claude/skills/*/SKILL.md` | `.claude/commands/*.md` | `.claude/agents/*.md` | `.claude/settings.json` (`hooks` key) | `.mcp.json` |
-| **Windsurf** | `.windsurf/rules/*.md` | — | `.windsurf/workflows/*.md` | — | — | — |
-| **Cline** | `.clinerules/*.md` | — | — | — | — | — |
-| **Continue** | `.continue/rules/*.md` | — | `.continue/prompts/*` | — | — | — |
-| **GitHub Copilot** | `.github/instructions/*.instructions.md` | — | — | — | — | — |
-| **Codex** | nested `AGENTS.md` files | `.agents/skills/*/SKILL.md` | — | — | — | — |
-| **Gemini / Antigravity** | `.agents/rules/`, `.agent/rules/`, `.gemini/rules/`, nested `GEMINI.md` | `.agents/skills/*/SKILL.md` | `.agents/workflows/`, `.agent/workflows/` | — | — | `.agents/mcp_config.json`, `.agent/mcp_config.json` |
-| **OpenCode** | — | — | — | `.opencode/agents/*.md` | — | — |
-| **Zed** | — | — | `.zed/commands/*.md` | — | — | — |
+<!-- tool-matrix:start — generated by `npm run docs:matrix` from registry.ts; do not edit -->
+| Tool | Rules | Skills | Commands / workflows | Subagents | Hooks | MCP | Vendor docs (जाँच की तारीख) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Cursor / Grok Build** | `.cursor/rules/**/*.mdc` | `.cursor/skills/*/SKILL.md` | `.cursor/commands/*.md` | `.cursor/agents/*.md` | `.cursor/hooks.json` | `.cursor/mcp.json` | [1](https://cursor.com/docs/rules) [2](https://cursor.com/docs/skills) [3](https://cursor.com/docs/customize-cursor) [4](https://cursor.com/docs/subagents) [5](https://cursor.com/docs/agent/hooks) [6](https://cursor.com/docs/cli/mcp) · 2026-12-16 |
+| **Windsurf / Cascade (legacy, अब Devin Desktop)** | `.windsurf/rules/*.md`, `.windsurfrules`, `.windsurf/global_rules.md` | — | `.windsurf/workflows/*.md` | — | `.windsurf/hooks.json` (detect होता है, score नहीं) | — | [1](https://docs.windsurf.com/windsurf/cascade/memories) [2](https://docs.windsurf.com/windsurf/cascade/workflows) · 2026-12-16 |
+| **Cline** | `.clinerules/*.md`, `.clinerules` (legacy), `.cline/rules/*.md` | `.cline/skills/**/SKILL.md`, `.clinerules/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md` (shared), `.agents/skills/**/SKILL.md` (shared) | `.cline/workflows/*.md`, `.clinerules/workflows/*.md` (legacy) | — | `.cline/hooks/<Event>`, `.clinerules/hooks/<Event>` (legacy) | — | [1](https://docs.cline.bot/customization/cline-rules) [2](https://docs.cline.bot/customization/overview) · 2026-12-16 |
+| **Continue** | `.continue/rules/*.md` | — | `.continue/prompts/*` | — | — | `.continue/mcpServers/**/*.{json,yaml,yml}` | [1](https://docs.continue.dev/customize/rules) [2](https://docs.continue.dev/reference) · 2026-12-16 |
+| **GitHub Copilot** | `.github/instructions/*.instructions.md`, `.github/copilot-instructions.md` | `.github/skills/**/SKILL.md`, `.agents/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md` (shared) | `.github/prompts/*.prompt.md` | `.github/agents/*.md` (detect होता है, score नहीं) | `.github/hooks/*.json` | `.vscode/mcp.json` | [1](https://docs.github.com/en/copilot/reference/customization-cheat-sheet) · 2026-12-16 |
+| **Claude Code** | `.claude/rules/**/*.md`, `CLAUDE.md` (nested) | `.claude/skills/*/SKILL.md` | `.claude/commands/*.md` | `.claude/agents/*.md` | `.claude/settings.json` (`hooks`) | `.mcp.json` | [1](https://code.claude.com/docs/en/claude-directory) [2](https://code.claude.com/docs/en/settings) · 2026-12-16 |
+| **Devin Local** | `.devin/rules/*.md`, `.devin/global_rules.md`, `AGENT.md`, `AGENTS.md`, `AGENTS.local.md` (nested) | `.devin/skills/**/SKILL.md`, `.windsurf/skills/**/SKILL.md` (legacy), `.agents/skills/**/SKILL.md` (shared) | `.devin/workflows/*.md` | `.devin/agents/*.md`, `.devin/agents/*/AGENT.md` | `.devin/hooks.v1.json`, `.devin/config.json` (legacy) | `.devin/mcp_config.json` | [1](https://docs.devin.ai/desktop/devin-local/customizations) · 2026-12-16 |
+| **Codex** | `AGENTS.md` (nested), `.codex/rules/*.rules` (detect होता है, score नहीं) | `.agents/skills/*/SKILL.md` | — | `.codex/agents/*.toml` | `.codex/hooks.json`, `.codex/config.toml` (`[[hooks.*]]`) | `.codex/config.toml` (`[mcp_servers.*]`) | [1](https://agents.md) [2](https://learn.chatgpt.com/docs/build-skills) [3](https://learn.chatgpt.com/docs/agent-configuration/subagents) [4](https://learn.chatgpt.com/docs/hooks) [5](https://learn.chatgpt.com/docs/config-file/config-advanced) · 2026-12-16 |
+| **OpenCode** | `AGENTS.md` (shared) | `.opencode/skills/*.md`, `.opencode/skills/**/SKILL.md`, `.claude/skills/**/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.opencode/commands/**/*.md` | `.opencode/agents/**/*.md` | `.opencode/plugins/*.{ts,js}` (detect होता है, score नहीं) | `opencode.json`, `opencode.jsonc` | [1](https://opencode.ai/docs/commands) [2](https://opencode.ai/docs/agents/) [3](https://opencode.ai/docs/mcp-servers) · 2026-12-16 |
+| **Antigravity** | `.agents/rules/*`, `.agent/rules/*` (legacy), `.gemini/rules/*` (undocumented, फिर भी पढ़ा जाता है) | `.agents/skills/*/SKILL.md` | `.agents/workflows/*`, `.agent/workflows/*` (legacy) | — | `.agents/hooks.json` | `.agents/mcp_config.json`, `.agent/mcp_config.json` (legacy) | [1](https://antigravity.google/docs/rules) [2](https://antigravity.google/docs/hooks) [3](https://antigravity.google/docs/mcp) · 2026-12-16 |
+| **Gemini CLI** | `GEMINI.md` (nested) | `.gemini/skills/*/SKILL.md` | `.gemini/commands/**/*.toml` | `.gemini/agents/*.md` | `.gemini/settings.json` (`hooks`) | `.gemini/settings.json` (`mcpServers`) | [1](https://geminicli.com/docs/cli/gemini-md) [2](https://geminicli.com/docs/cli/skills/) [3](https://geminicli.com/docs/cli/custom-commands/) [4](https://geminicli.com/docs/core/subagents) [5](https://geminicli.com/docs/hooks/reference) [6](https://geminicli.com/docs/tools/mcp-server) · 2026-12-16 |
+| **Zed** | `.rules` (legacy), `AGENTS.md` (shared) | `.agents/skills/**/SKILL.md` (shared) | `.zed/commands/*.md` (undocumented, फिर भी पढ़ा जाता है) | — | — | — | [1](https://zed.dev/docs/ai/instructions) · 2026-12-16 |
+| **Kiro** | `.kiro/steering/*.md` | `.kiro/skills/*/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.kiro/workflows/*.{json,yaml}` | `.kiro/agents/**/*.{md,json}` | `.kiro/hooks/*.json` | `.kiro/settings/mcp.json` | [1](https://kiro.dev/docs/steering/) [2](https://kiro.dev/docs/skills/) [3](https://kiro.dev/docs/workflows/) [4](https://kiro.dev/docs/custom-agents/) [5](https://kiro.dev/docs/hooks/) [6](https://kiro.dev/docs/configuration/) · 2026-12-16 |
+| **Grok Build (.grok/)** | `.grok/rules/*.md` | `.grok/skills/*/SKILL.md` | — | — | `.grok/hooks/*` (detect होता है, score नहीं) | `.grok/config.toml` (`[mcp_servers]`) | [1](https://docs.grok.com/build/features/project-rules) [2](https://docs.grok.com/build/features/skills-plugins-marketplaces) [3](https://docs.grok.com/build/settings/reference) · 2026-12-16 |
+| **JetBrains Junie** | `.junie/rules/*.md`, `.junie/guidelines/**/*.md` (legacy), `.junie/AGENTS.md`, `.junie/guidelines.md` (legacy), `AGENTS.md` (shared) | `.junie/skills/*/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.junie/commands/*.md` | `.junie/agents/*.md` | — | `.junie/mcp/mcp.json` | [1](https://junie.jetbrains.com/docs/guidelines-and-memory.html) [2](https://junie.jetbrains.com/docs/agent-skills.html) [3](https://junie.jetbrains.com/docs/custom-slash-commands.html) [4](https://junie.jetbrains.com/docs/junie-cli-subagents.html) [5](https://junie.jetbrains.com/docs/junie-cli-mcp-configuration.html) · 2026-12-16 |
+| **Kilo Code** | `.kilo/rules/*.md`, `.kilocode/rules/*.md` (legacy), `AGENTS.md` (shared) | `.kilo/skills/*/SKILL.md`, `.agents/skills/**/SKILL.md` (shared) | `.kilo/commands/*.md`, `.kilocode/workflows/*.md` (legacy) | `.kilo/agents/*.md` | `.kilo/plugin/*.{ts,js}` (detect होता है, score नहीं) | `kilo.json[c]`, `.kilo/kilo.json[c]` (`mcp`) | [1](https://kilo.ai/docs/customize/custom-rules) [2](https://kilo.ai/docs/customize/skills) [3](https://kilo.ai/docs/customize/workflows) [4](https://kilo.ai/docs/customize/custom-subagents) [5](https://kilo.ai/docs/automate/mcp/using-in-kilo-code) · 2026-12-16 |
+| **Command Code** | `.commandcode/AGENTS.md` (nested) | `.commandcode/skills/**/SKILL.md` | `.commandcode/commands/**/*.md` | `.commandcode/agents/*.md` | `.commandcode/settings.json` (`hooks`) | — | [1](https://commandcode.ai/docs) · 2026-12-16 |
+<!-- tool-matrix:end -->
+
+Kiro paths उसके [configuration reference](https://kiro.dev/docs/configuration/) और [hooks guide](https://kiro.dev/docs/hooks/) पर आधारित हैं; `.kiro/specs/` और `.kiro/settings/sandbox.json` Kiro को पहचानते हैं, पर score नहीं होते। Grok Build paths उसके [settings reference](https://docs.grok.com/build/settings/reference.md) और [project rules](https://docs.grok.com/build/features/project-rules.md) पर आधारित हैं; `.grok/hooks/`, `.grok/plugins/` और `.grok/sandbox.toml` Grok Build को पहचानते हैं, पर score नहीं होते, क्योंकि hooks format अभी documented नहीं है।
+
+इस table में **—** का मतलब है कि scanner उस tool के लिए उस तरह का कुछ नहीं पढ़ता। **nested** का मतलब है कि file subfolders में भी गिनी जाती है, **shared** का मतलब है कि path कई tools पढ़ते हैं और score एक ही बार होता है, **legacy** पुरानी location है जिसे tool अब भी पढ़ता है, और **detect होता है, score नहीं** वाली files tool को पहचानती हैं पर points नहीं देतीं।
 
 ### Devbox environment compatibility
 
@@ -57,7 +74,7 @@ Root context files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`) हर tool के �
 और सबसे महत्वपूर्ण artifacts **tool-agnostic** हैं: tests, CI pipelines, linters, type checkers, `.gitignore`, lockfiles, और `SECURITY.md` — कौन सा tool उपयोग करें, score समान।
 
 ::: tip किसी tool का column sparse होना penalty नहीं है
-Windsurf के लिए scanner hooks system recognize नहीं करता — पर hooks छह dimensions में से एक हैं। rules, sensors और CI मजबूत Windsurf-only repository भी L3 तक पहुँच सकती है। L4 के लिए gate hooks चाहिए, जिसका मतलब आज `.cursor/hooks.json` या Claude Code `settings.json` primary tool के साथ।
+Hooks छह में से सिर्फ़ एक dimension हैं। जिस repository के tools का hook format scanner नहीं पढ़ता (आज Continue, OpenCode, Zed, JetBrains Junie, Kilo Code, Windsurf का legacy `.windsurf/hooks.json` और Grok Build का `.grok/` folder), वह भी मज़बूत rules, sensors और CI से L3 तक पहुँच सकती है। L4 के लिए gate hooks चाहिए, जो आज Cursor, Claude Code, Copilot, Codex, Devin, Antigravity, Cline, Gemini CLI या Kiro configurations से आ सकते हैं।
 :::
 
 ## अपना harness एक बार बनाएँ
@@ -91,15 +108,20 @@ Cursor User Rules जो केवल IDE settings UI में हैं, द�
 
 | Tool | User-scope paths (उदाहरण) | Notes |
 |---|---|---|
-| **Cursor** | `~/.cursor/{skills,commands,agents,rules}`, `~/.cursor/mcp.json` | UI-only User Rules invisible |
-| **Claude Code** | `~/.claude/{skills,commands,agents}`, `~/.claude/settings.json`, `~/.mcp.json` | |
-| **Windsurf** | `~/.codeium/windsurf/memories/global_rules.md` → `.windsurf/rules/…`, `~/.windsurf/{rules,workflows}/`, MCP alias | Global rules Codeium के अंतर्गत |
-| **Cline** | `~/Documents/Cline/Rules/*.md` → `.clinerules/…` | Fallback: `~/Cline/Rules` |
-| **Continue** | `~/.continue/{rules,prompts}/` | `config.yaml` inline rules parse नहीं (v1) |
-| **Codex / Antigravity** | `~/.agents/{skills,rules,workflows}/`, `~/.agent/…`, `~/.gemini/rules/`, `~/.codex/skills`, `~/.agents/AGENTS.md` | |
-| **OpenCode** | `$XDG_CONFIG_HOME/opencode/agents/` | |
-| **Zed** | `~/.zed/commands/` | |
-| **GitHub Copilot** | — | Repo-only: `.github/instructions/` |
+| **Cursor / Grok Build** | `~/.cursor/{skills,commands,agents,rules}`, `~/.cursor/mcp.json` | UI-only User Rules invisible |
+| **Claude Code** | `~/.claude/{skills,commands,agents}`, `~/.claude/settings.json`, `~/.mcp.json`, user-scoped plugins from `~/.claude/plugins/installed_plugins.json` | User plugins count toward effective score only |
+| **Windsurf / Cascade** | `~/.codeium/windsurf/memories/global_rules.md` → `.windsurf/rules/…`, `~/.windsurf/{rules,workflows}/`, `~/.codeium/windsurf/global_workflows/` | Cascade के legacy paths; undocumented MCP alias नहीं |
+| **Cline** | `~/Documents/Cline/Rules/*.md`, `~/.cline/rules/`, `~/.cline/skills/`, `~/.cline/hooks/`, `~/Documents/Cline/Hooks/` | Rules fallback: `~/Cline/Rules` |
+| **Continue** | `~/.continue/{rules,prompts,mcpServers}/` | `config.yaml` inline rules parse नहीं (v1) |
+| **Codex / Antigravity** | `~/.agents/{skills,rules,workflows}/`, `~/.agent/…`, `~/.gemini/rules/`, `~/.gemini/config/hooks.json`, `~/.codex/{skills,hooks.json,config.toml}`, `~/.agents/AGENTS.md` | |
+| **OpenCode** | `$XDG_CONFIG_HOME/opencode/{agents,commands,skills,plugins}/`, `opencode.json[c]` | |
+| **Zed** | `~/.agents/skills/`, `~/.config/zed/AGENTS.md` या `%APPDATA%\Zed\AGENTS.md`, `~/.zed/commands/` | User instructions shared context guide से map होते हैं |
+| **Gemini CLI** | `~/.gemini/{skills,commands,agents}/`, `~/.gemini/settings.json`, `~/.gemini/GEMINI.md` | User settings के hooks और `mcpServers` effective score में गिने जाते हैं |
+| **Kiro** | `~/.kiro/{steering,skills,agents,workflows}/`, `~/.kiro/settings/mcp.json` | Global steering, skills, agents, workflows |
+| **JetBrains Junie** | `~/.junie/{skills,commands,agents}/`, `~/.junie/mcp/mcp.json`, `~/.junie/AGENTS.md` → `AGENTS.md` | Hooks `~/.junie/config.json` में रहते हैं और पढ़े नहीं जाते |
+| **Kilo Code** | `~/.kilo/skills/`, `$XDG_CONFIG_HOME/kilo/{commands,agents}/`, `$XDG_CONFIG_HOME/kilo/kilo.json[c]` | Plugins code हैं और सिर्फ़ tool पहचानते हैं |
+| **GitHub Copilot** | `~/.copilot/{skills,agents,hooks}/` | User hooks recognized; global instructions UI/config में managed |
+| **Devin Local** | `$XDG_CONFIG_HOME/devin/{rules,skills,agents,workflows,AGENTS.md,hooks.v1.json,mcp_config.json}` | Effective score के project-equivalent config में map |
 
 **GitHub Copilot** का documented disk global path नहीं — team instructions repo
 में रखें maturity/effective parity के लिए।
@@ -179,7 +201,7 @@ Claude Code अलग config file और event names उपयोग करत�
 
 Harness Score "Hooks & Guardrails" dimension में किसी एक को reward करता है — gate
 events (`beforeShellExecution`, `PreToolUse`) gate-hook checks satisfy करते हैं,
-और referenced script repo में actually मौजूद होना चाहिए (committed hook scripts checks validate करने का हिस्सा)। एक script, दो configs, दोनों tools protected।
+और referenced script scan में मौजूद होना चाहिए। Check यह verify नहीं करता कि Git उसे track करता है। एक script, दो configs, दोनों tools protected।
 
 ## स्कोरिंग logic
 
@@ -208,13 +230,7 @@ Primary tool बदलें (जैसे Cursor → Claude Code), harness grad
 
 - Plugin support staggered: **Cursor** (flagship, full audit-and-fix), **Claude Code** (Phase 0, read-only audit), बाकी TBD ([PLUGINS-ROADMAP.md](https://github.com/paladini/harness-score/blob/main/PLUGINS-ROADMAP.md) देखें)।
 - CLI tool-aware और fully multi-harness: terminal और markdown reports `Detected:` line दिखाते हैं जो हर recognized tool नाम लेती है, `--json` output में `detectedHarnesses` array। Plugins समय के साथ catch up करेंगे।
-- Hooks केवल Cursor और Claude Code के लिए recognized — अन्य tools के hook systems (जैसे emerge हों) registry entries चाहिए।
-
-**Planned (post-1.0):**
-
-- Interactive `harness-score init` scaffolding (per tool deterministic templates)।
-- Enterprise CI/security tooling के लिए SARIF output।
-- Ecosystem detector improvements (और tool variants और config locations recognize)।
+- Hooks Cursor, Claude Code और Devin के लिए recognized — अन्य tools के hook systems (जैसे emerge हों) registry entries चाहिए। Devin CLI में **केवल detection** है (अभी plugin नहीं); scanner केवल repository `.devin/` paths पढ़ता है — gitignored `.devin/config.local.json` या user-home Devin settings नहीं।
 
 ## FAQs
 
@@ -234,12 +250,17 @@ A: tool का config format के साथ issue खोलें, support ज
 
 A: हाँ — `npx harness-score --json` में `detectedHarnesses` array। typical CI flow:
 
+ये नाम पहचाने गए artifact paths दिखाते हैं; ये सक्रिय उपयोग या पूरी configuration
+का प्रमाण नहीं हैं। साझा path कई compatible tools पहचान सकता है: उदाहरण के लिए,
+`.claude/skills/` से Claude Code, Cline, Copilot और OpenCode पहचानते हैं;
+`.claude/agents/` जैसा path केवल Claude Code का है।
+
 ```yaml
 - name: Audit harness maturity
   run: npx harness-score --min-level 3
 
-- name: Fail if no tool is configured
+- name: Fail if no tool-compatible artifact is detected
   run: npx harness-score --json | jq -e '.detectedHarnesses | length > 0'
 ```
 
-यह ensure करता है maturity gate pass हो *और* कम से कम एक tool का harness recognized हो (`jq -e` non-zero exit जब expression `false` हो)।
+यह सुनिश्चित करता है कि maturity gate pass हो *और* कम से कम एक compatible artifact path पहचाना जाए (`jq -e` non-zero exit जब expression `false` हो)।

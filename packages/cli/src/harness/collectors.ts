@@ -1,10 +1,13 @@
 import type { ScanContext } from '../types.js';
 import { compareLexically } from '../util.js';
 import {
+  CLAUDE_PROJECT_GUIDE_PATHS,
   CONTEXT_ROOT_FILES,
   type HarnessKind,
   matchPathSpec,
   specsForKind,
+  TOOL_DETECTION_PATHS,
+  TOOL_GLOBAL_DETECTION_PATHS,
   type ToolId,
 } from './registry.js';
 
@@ -30,7 +33,7 @@ function collectByKind(ctx: ScanContext, kind: HarnessKind): HarnessArtifact[] {
 }
 
 export function collectRules(ctx: ScanContext): HarnessArtifact[] {
-  return collectByKind(ctx, 'rules');
+  return collectByKind(ctx, 'rules').filter((a) => !CLAUDE_PROJECT_GUIDE_PATHS.has(a.path));
 }
 
 export function collectSkills(ctx: ScanContext): HarnessArtifact[] {
@@ -46,7 +49,12 @@ export function collectSubagents(ctx: ScanContext): HarnessArtifact[] {
 }
 
 export function collectHookConfigs(ctx: ScanContext): HarnessArtifact[] {
-  return collectByKind(ctx, 'hooks');
+  return collectByKind(ctx, 'hooks').filter((artifact) => {
+    // Gemini CLI keeps hooks inside a general settings.json; only count it when it registers hooks.
+    if (artifact.toolId === 'gemini-cli') return /"hooks"\s*:/.test(ctx.read(artifact.path) ?? '');
+    if (artifact.toolId !== 'codex' || !artifact.canonicalPath.endsWith('/config.toml')) return true;
+    return /^[^\S\r\n]*\[\[hooks\.[A-Za-z][\w]*\]\]/m.test(ctx.read(artifact.path) ?? '');
+  });
 }
 
 export function collectMcpConfigs(ctx: ScanContext): HarnessArtifact[] {
@@ -60,14 +68,51 @@ export function contextRootFile(ctx: ScanContext): string | null {
   return null;
 }
 
+const JUNIE_AGENTS_FILE = /(^|\/)\.junie\/AGENTS\.md$/;
+
 /** Tools with at least one harness artifact anywhere in the tree. */
+
 export function detectHarnesses(ctx: ScanContext): ToolId[] {
   const tools = new Set<ToolId>();
-  if (ctx.has('GEMINI.md')) tools.add('antigravity');
-  if (ctx.has('CLAUDE.md')) tools.add('claude-code');
+  if (ctx.has('GEMINI.md')) {
+    tools.add('gemini-cli');
+    tools.add('antigravity');
+  }
+  if (ctx.has('CLAUDE.md') || ctx.has('.claude/CLAUDE.md') || ctx.has('.claude/AGENTS.md')) {
+    tools.add('claude-code');
+  }
+  if (ctx.files.some((file) => JUNIE_AGENTS_FILE.test(file)) || ctx.has('.junie/guidelines.md'))
+    tools.add('junie');
   for (const kind of ['rules', 'skills', 'commands', 'subagents', 'hooks', 'mcp'] as HarnessKind[]) {
     for (const spec of specsForKind(kind)) {
-      if (matchPathSpec(ctx, spec).length > 0) tools.add(spec.toolId);
+      let matches = matchPathSpec(ctx, spec);
+      // .junie/AGENTS.md is JetBrains Junie's own guide; it still counts as a
+      // nested AGENTS.md rule, but it does not mean Codex or Devin is in use.
+      if (kind === 'rules' && (spec.toolId === 'codex' || spec.toolId === 'devin')) {
+        matches = matches.filter((artifact) => !JUNIE_AGENTS_FILE.test(artifact.path));
+      }
+      if (matches.length > 0) tools.add(spec.toolId);
+    }
+  }
+  for (const [toolId, patterns] of Object.entries(TOOL_DETECTION_PATHS) as Array<[ToolId, RegExp[]]>) {
+    const rootName = ctx.root.split(/[\\/]/).pop() ?? '';
+    if (
+      patterns.some((pattern) =>
+        ctx.files.some(
+          (file) =>
+            !ctx.overlayFiles?.has(file) &&
+            (pattern.test(file) || (rootName && pattern.test(`${rootName}/${file}`))),
+        ),
+      )
+    ) {
+      tools.add(toolId);
+    }
+  }
+  for (const [toolId, patterns] of Object.entries(TOOL_GLOBAL_DETECTION_PATHS) as Array<[ToolId, RegExp[]]>) {
+    if (
+      patterns.some((pattern) => ctx.files.some((file) => ctx.overlayFiles?.has(file) && pattern.test(file)))
+    ) {
+      tools.add(toolId);
     }
   }
   return [...tools].sort();
